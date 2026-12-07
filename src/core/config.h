@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <string>
 #include <vector>
@@ -59,6 +59,8 @@ struct Config {
     int   variance_steps       = 20;
     std::vector<float> variance_clip_min;
     std::vector<float> variance_clip_max;
+    std::vector<float> variance_range_min;   // normalization ranges (train)
+    std::vector<float> variance_range_max;
 
     // acoustic
     int   mel_bins          = 128;
@@ -82,5 +84,6 @@ struct Config {
 };
 
 } // namespace ds
+
 
 

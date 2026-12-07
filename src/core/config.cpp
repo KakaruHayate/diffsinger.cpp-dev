@@ -52,6 +52,60 @@ bool Config::load(const std::string& path, std::string* err) {
             variance_embed_list = fl["variance_embed_list"].get<std::vector<std::string>>();
         }
     }
+    if (j.contains("flags") && j["flags"].contains("variance_prediction_list")) {
+        variance_prediction_list =
+            j["flags"]["variance_prediction_list"].get<std::vector<std::string>>();
+    }
+    if (j.contains("pitch")) {
+        const auto& p = j["pitch"];
+        pitch_repeat_bins = geti(p, "repeat_bins", pitch_repeat_bins);
+        pitch_steps       = geti(p, "steps_default", pitch_steps);
+        pitch_use_expr    = getb(p, "use_expr", pitch_use_expr);
+        use_glide_embed   = getb(p, "use_glide_embed", use_glide_embed);
+        midi_smooth_width = getf(p, "midi_smooth_width", midi_smooth_width);
+        sample_rate       = geti(p, "sample_rate", sample_rate);
+        hop_size          = geti(p, "hop_size", hop_size);
+        if (p.contains("norm") && p["norm"].is_array() && p["norm"].size() >= 2) {
+            pitch_norm_min = p["norm"][0].get<float>();
+            pitch_norm_max = p["norm"][1].get<float>();
+        }
+        if (p.contains("clip") && p["clip"].is_array() && p["clip"].size() >= 2) {
+            pitch_clip_min = p["clip"][0].get<float>();
+            pitch_clip_max = p["clip"][1].get<float>();
+        }
+        if (p.contains("melody_encoder")) {
+            melody_hidden = geti(p["melody_encoder"], "hidden_size", melody_hidden);
+            melody_layers = geti(p["melody_encoder"], "layers", melody_layers);
+        }
+    }
+    if (j.contains("variance")) {
+        const auto& v = j["variance"];
+        variance_steps = geti(v, "steps_default", variance_steps);
+        const int total_bins = geti(v, "total_repeat_bins", 72);
+        if (!variance_prediction_list.empty()) {
+            variance_repeat_bins = total_bins / (int)variance_prediction_list.size();
+        }
+    }
+    if (j.contains("variance_ranges")) {
+        const auto& vr = j["variance_ranges"];
+        for (const auto& name : variance_prediction_list) {
+            if (!vr.contains(name)) continue;
+            if (vr[name].contains("train")) {
+                const auto& tr = vr[name]["train"];
+                if (tr.is_array() && tr.size() >= 2) {
+                    variance_range_min.push_back(tr[0].get<float>());
+                    variance_range_max.push_back(tr[1].get<float>());
+                }
+            }
+            if (vr[name].contains("clamp")) {
+                const auto& cl = vr[name]["clamp"];
+                if (cl.is_array() && cl.size() >= 2) {
+                    variance_clip_min.push_back(cl[0].get<float>());
+                    variance_clip_max.push_back(cl[1].get<float>());
+                }
+            }
+        }
+    }
     if (j.contains("duration")) {
         const auto& d = j["duration"];
         dur_type          = d.value("type", dur_type);
@@ -108,5 +162,6 @@ bool Config::load(const std::string& path, std::string* err) {
 }
 
 } // namespace ds
+
 
 

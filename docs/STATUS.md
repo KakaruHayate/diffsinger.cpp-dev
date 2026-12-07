@@ -47,3 +47,25 @@ test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 瀵�
     按 deployment 源码实现的 torch 参考（`tools/ref_pitch_inpaint.py`）验证。
 - 修复记录：reflow 中 `[R,T]` 通道优先索引（`t*R+r`，此前写成 `r*T+t`）、retake embedding 布局。
 - 新增 `graph_common.h` 统一 graph helpers（acoustic 已迁移，回归通过）。
+
+### Variance 阶段（完成）
+- `src/models/variance.*`：variance 预处理（`mel2ph` gather + spk + `pitch_embed(pitch/12)` +
+  3 路 `variance_embeds[v](value*scale) * (1-retake_f)` 求和，顺序 breathiness/voicing/tension）
+  → 20 步 euler reflow（`x += v(x,t*1000,cond)*dt`，t_start=0）→ 每特征
+  `mean_over_bins(x*d_f+m_f)` + clamp → **retake 混合**（retake=True 用预测值，False 保留输入旧值）。
+- 对拍（T=140，ONNX 确定性噪声）：
+  - `variance_cond` **2.9e-06**；
+  - 全 retake（纯生成，可对 ONNX）：breathiness **3.8e-05** / voicing **6.1e-05** / tension **7.6e-06**；
+  - 混合 retake：retake 帧与 ONNX 一致（≤8.4e-05），非 retake 帧与输入旧值**完全一致**（0）。
+- 修复记录：denorm 聚合的 `[F*R,T]` 通道优先索引、config 解析（variance_prediction_list /
+  ranges / clamp / pitch 参数）。
+- 测试：`tools/make_variance_case.py`（--retake all|mixed|none）、`test_variance`。
+
+## Retake 机制实现要点（pitch & variance）
+- **pitch**：`retake=True` 帧由模型重新生成；`False` 帧走 inpaint：每步 Euler 后
+  `x = ref_norm*t_next + noise*(1-t_next)`，末步回填 `ref_delta = pitch - base_pitch`，
+  最终 `clamp(±12)+base_pitch`。`expr` 参与 retake embedding 混合（`w=expr*retake`）。
+  注意：官方 11-16 `pitch.onnx` **不含** inpaint 分支，keep 帧需用按 deployment 源码实现的
+  torch 参考（`tools/ref_pitch_inpaint.py`）验证。
+- **variance**：`retake=True` 帧把该特征 embedding 置零后重算；`False` 帧输出直接保留输入值
+  （ONNX 图内不做输出混合，混合由消费端/引擎完成）。
