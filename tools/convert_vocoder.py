@@ -43,7 +43,7 @@ def main():
 
     def store(name, a):
         a = np.ascontiguousarray(a)
-        if args.dtype == 'f16w' and a.ndim >= 2 and min(a.shape) >= 32:
+        if args.dtype == 'f16w' and a.ndim >= 2 and a.size >= 4096:
             gw.add_tensor(name, a.astype(np.float16))
         else:
             gw.add_tensor(name, a.astype(np.float32))
@@ -55,10 +55,10 @@ def main():
         short = name[len('generator.') :] if name.startswith('generator.') else name
         if short.endswith('.weight'):
             base = short[:-len('.weight')]
-            if base.startswith('ups.'):
-                a = np.transpose(a, (2, 1, 0))     # [Cin,Cout,K] -> [K,Cout,Cin]
-            elif a.ndim == 3:
-                a = np.transpose(a, (2, 1, 0))     # [Cout,Cin,K] -> [K,Cin,Cout]
+            # GGUF stores dims reversed, so the ggml tensor becomes
+            #   Conv1d          torch [Cout,Cin,K] -> ne=[K,Cin,Cout]
+            #   ConvTranspose1d torch [Cin,Cout,K] -> ne=[K,Cout,Cin]
+            pass
             store(short, a)
             n_conv += 1
         else:

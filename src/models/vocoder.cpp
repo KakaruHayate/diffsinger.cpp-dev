@@ -19,6 +19,12 @@ ggml_tensor* conv1d(GraphCtx& c, const std::string& name, ggml_tensor* x, int pa
     ggml_tensor* W = g_req(c, name + ".weight", err);
     ggml_tensor* B = g_req(c, name + ".bias", err);
     if (!W || !B) return nullptr;
+    if (getenv("DS_VOCODER_DEBUG")) {
+        std::printf("[voc] conv %-22s x=[%ld,%ld] w=[%ld,%ld,%ld] pad=%d dil=%d\n", name.c_str(),
+                    (long)x->ne[0], (long)x->ne[1], (long)W->ne[0], (long)W->ne[1], (long)W->ne[2],
+                    pad, dil);
+        std::fflush(stdout);
+    }
     ggml_tensor* y = ggml_conv_1d(c.ctx, W, x, 1, pad, dil);
     ggml_tensor* b = ggml_reshape_2d(c.ctx, B, 1, B->ne[0]);
     return ggml_add(c.ctx, y, b);
@@ -29,6 +35,12 @@ ggml_tensor* conv_transpose1d(GraphCtx& c, const std::string& name, ggml_tensor*
     ggml_tensor* W = g_req(c, name + ".weight", err);
     ggml_tensor* B = g_req(c, name + ".bias", err);
     if (!W || !B) return nullptr;
+    if (getenv("DS_VOCODER_DEBUG")) {
+        std::printf("[voc] tconv %-20s x=[%ld,%ld] w=[%ld,%ld,%ld] s=%d p=%d\n", name.c_str(),
+                    (long)x->ne[0], (long)x->ne[1], (long)W->ne[0], (long)W->ne[1], (long)W->ne[2],
+                    stride, pad);
+        std::fflush(stdout);
+    }
     // x: [T, C] -> [T, C, 1]
     ggml_tensor* x3 = ggml_reshape_3d(c.ctx, x, x->ne[0], x->ne[1], 1);
     ggml_tensor* y3 = ggml_conv_transpose_1d_ext(c.ctx, W, x3, stride, pad, 1, 0, 1);
@@ -183,12 +195,6 @@ bool VocoderStage::run(const VocoderInputs& in, std::vector<float>* wav, std::st
                 xt = conv1d(c, c1, xt, (vcfg_.resblock_kernel_sizes[j] - 1) * dil[q] / 2,
                             err, dil[q]);
                 if (!xt) { ggml_free(ctx); return false; }
-                // dilation != 1 needs an explicit dilated conv: use im2col fast path
-                if (dil[q] != 1) {
-                    ggml_free(ctx);
-                    if (err) *err = "dilated conv not implemented";
-                    return false;
-                }
                 xt = leaky(ctx, xt, LRELU_SLOPE);
                 xt = conv1d(c, c2, xt, (vcfg_.resblock_kernel_sizes[j] - 1) / 2, err);
                 if (!xt) { ggml_free(ctx); return false; }

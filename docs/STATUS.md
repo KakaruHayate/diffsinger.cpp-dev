@@ -244,3 +244,12 @@ test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 瀵�
 - 当前阻塞：ggml_conv_transpose_1d_ext 在构建图时触发 `ggml_im2col` 断言
   （"b too small compared to a"），需要核对 transposed-conv 的 kernel/data 形状约定（或用
   零插值 + 翻转核 conv 的等价实现）。下一步修复后跑通 wav 对拍，再接入 render 输出音频与 e2e 验收。
+
+### M3 进展（第 13 轮）：vocoder 图跑通，wav 对拍仍 FAIL
+- 修复 GGUF 布局约定：gguf-py 写入时维度反转，因此 Conv1d/ConvTranspose1d 权重直接存 torch 布局
+  （numpy [Cout,Cin,K] → ggml ne=[K,Cin,Cout]；转置卷积 [Cin,Cout,K] → ne=[K,Cout,Cin]）。
+- 允许 `ggml_conv_1d(a,b,s,p,d)` 直接带 dilation（resblock 的 (1,3,5)），移除“未实现”分支。
+- 现在 vocoder 全图可执行（source→conv_pre→5×(ups+resblocks)→conv_post→tanh，T=32 → 16384 samples），
+  但与 torch 参考波形仍有偏差：**max_abs 0.2197 / mean_abs 0.0369（峰值 0.153）**。
+- 下一步调试（逐层）：给 conv_pre / ups / 每个 resblock / conv_post 加 dump，与 torch 中间量逐个比对，
+  重点怀疑 transposed conv 的 padding/核翻转语义与 source 相位；定位后再调 f16 精度与性能。
