@@ -70,7 +70,11 @@ def main():
                          ('/fs2/pitch_embed/Add_output_0', 384),
                          ('/fs2/ReduceSum_1_output_0', 384),
                          ('/fs2/key_shift_embed/Add_output_0', 384),
-                         ('/fs2/speed_embed/Add_output_0', 384)):
+                         ('/fs2/speed_embed/Add_output_0', 384),
+                         ('/fs2/Add_2_output_0', 384),
+                         ('/fs2/Add_3_output_0', 384),
+                         ('/fs2/Add_5_output_0', 384),
+                         ('/fs2/Add_6_output_0', 384)):
         if name in existing:
             continue
         vi = helper.make_tensor_value_info(name, TensorProto.FLOAT, [1, 'n_frames', dim])
@@ -98,9 +102,12 @@ def main():
         velocity.astype(np.float32).tofile(f)
         spk.astype(np.float32).tofile(f)
     np.ascontiguousarray(np.array(data['/fs2/Cast_6_output_0']).astype(np.int64).ravel()).tofile(os.path.join(args.out, 'ref_stretch_idx.bin'))
-    for nm in ('/fs2/encoder/Mul_6_output_0','/fs2/GatherElements_output_0','/fs2/Reshape_3_output_0','/fs2/stretch_embed_rnn/Transpose_1_output_0','/fs2/pitch_embed/Add_output_0','/fs2/ReduceSum_1_output_0','/fs2/key_shift_embed/Add_output_0','/fs2/speed_embed/Add_output_0'):
-        arr = np.array(data[nm])[0]
-        np.ascontiguousarray(arr).tofile(os.path.join(args.out, 'ref_' + nm.split('/')[-1].replace('_output_0','') + '.bin'))
+    for nm in list(data.keys()):
+        if nm in ('condition', 'aux_mel') or (nm.startswith('/fs2/') and nm != '/fs2/Cast_6_output_0'):
+            arr = np.array(data[nm])
+            arr = arr[0] if arr.ndim == 3 else arr
+            safe = nm.replace('/', '_').replace('_output_0', '').strip('_')
+            np.ascontiguousarray(arr).tofile(os.path.join(args.out, 'ref_' + safe + '.bin'))
     np.ascontiguousarray(cond).tofile(os.path.join(args.out, 'ref_condition.bin'))
     np.ascontiguousarray(aux).tofile(os.path.join(args.out, 'ref_aux.bin'))
     print('[acoustic case]', args.out, 'T_ph', T_ph, 'T', T)
@@ -108,6 +115,9 @@ def main():
 
 if __name__ == '__main__':
     main()
+
+
+
 
 
 

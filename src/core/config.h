@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <string>
 #include <vector>
@@ -49,8 +49,12 @@ struct Config {
     float speed_min         = 0.5f;
     float speed_max         = 2.0f;
     int   acoustic_steps    = 20;
+    int   acoustic_channels = 1024;
+    int   acoustic_layers   = 6;
+    int   acoustic_kernel   = 31;
 
     bool load(const std::string& path, std::string* err);
 };
 
 } // namespace ds
+

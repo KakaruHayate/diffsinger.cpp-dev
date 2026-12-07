@@ -1,4 +1,4 @@
-#include "core/config.h"
+﻿#include "core/config.h"
 
 #include <fstream>
 
@@ -76,6 +76,11 @@ bool Config::load(const std::string& path, std::string* err) {
             if (sm.is_array() && !sm.empty()) spec_max = sm[0].get<float>();
             else if (sm.is_number()) spec_max = sm.get<float>();
         }
+        if (a.contains("backbone")) {
+            acoustic_channels = geti(a["backbone"], "channels", acoustic_channels);
+            acoustic_layers   = geti(a["backbone"], "layers", acoustic_layers);
+            acoustic_kernel   = geti(a["backbone"], "kernel", acoustic_kernel);
+        }
         if (a.contains("aux")) {
             aux_channels = geti(a["aux"], "channels", aux_channels);
             aux_layers   = geti(a["aux"], "layers", aux_layers);
@@ -102,3 +107,4 @@ bool Config::load(const std::string& path, std::string* err) {
 }
 
 } // namespace ds
+
