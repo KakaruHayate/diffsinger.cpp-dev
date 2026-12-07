@@ -299,3 +299,11 @@ test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 瀵�
 - 实测（1722 帧，best-of-3）：render 全步 **1247 ms**、cache-dit fn=2 **886 ms**、vocoder **548 ms**
   → e2e ≈ **1795 ms**（达标），cache-dit ≈1434 ms。
 - 加速清单与所有被否决实验见 docs/PERF.md 顶部新章节。
+
+### 第 20 轮：算子融合（LynxNet2 / fs2 encoder）
+- 已落地：LN affine 融合（encoders + LYNXNet2，3 op→1 pass）、attention softmax 融合（3 op→2 op/head）；
+  QKV 早已是单 matmul。对拍全绿（acoustic 8.77e-5、duration/pitch/variance/ABI PASS）。
+- 否决并回退：dwconv 单算子（VK 更慢且精度差）、FFN scale 折权 + add_act（路径不一致、收益小）、
+  SoftSignGLU（ggml 无对应融合 op）；mix_ln/adaLN 本 checkpoint `use_mix_ln: false`，未启用。
+- 发现 CPU vocoder 提速路径：gsv.cpp patch 的 CPU-only `ggml_conv_direct_1d(_fused)` +
+  `ggml_add_leaky_relu`（无 im2col）可用于替换 vocoder 卷积，下一步实现。

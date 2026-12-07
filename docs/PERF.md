@@ -19,6 +19,34 @@ dwconv 单算子 im2col（F16 im2col 精度导致对拍失败）、帧数对齐�
 - vocoder **548 ms**（快档，init ~900 ms）/ 689 ms（严格 f32 档）
 - **e2e = 1247 + 548 ≈ 1795 ms**（≤2.0 s）；cache-dit 档 **886 + 548 ≈ 1434 ms**
 
+## 算子融合（第 20 轮）
+
+已落地（全部对拍 PASS：acoustic mel 8.77e-5、duration/pitch/variance/engine ABI 全绿）：
+1. **融合 LayerNorm affine**：`ggml_layernorm_affine` 替换 `norm + mul + add`（3 op → 1 pass），
+   用于 fs2 encoder 的 `g_layernorm` 与 LYNXNet2 的所有 LN（wb 由 gamma/beta 现场 concat，开销可忽略）。
+2. **融合 attention softmax**：`ggml_soft_max_ext`（scale 融进 softmax），替换 `scale + add(mask) + softmax`；
+   由于本模型的 mask 是 key 维 `[T,1]`（不满足 soft_max_ext 的 mask 形状约束），mask add 保留，
+   最终 3 op → 2 op/head。
+3. fs2 attention 的 **QKV 原本已是单次 `in_proj` matmul**（转换器/图早已融合），无需再动。
+
+尝试后否决（均已回退、对拍恢复）：
+- **depthwise conv 单算子化**（F32 im2col + mul_mat，2×transpose）：CPU 对拍通过，但 Vulkan 上
+  反而更慢（render 2.46 s vs taps 1.51 s，且 mel 与 taps 差 0.17）——im2col 深度卷积缓冲过大；
+- **FFN 1/sqrt(K) 折算进权重 + `ggml_add_act(gelu)`**：转换器各 encoder 代码路径不一致（duration 通过、
+  acoustic/variance/pitch 崩），且收益很小，已回退；
+- **SoftSignGLU 融合**：ggml 只有 relu/geglu/swiglu 系列融合 GLU，无 softsign 变体，保持手写 4 op；
+- **mix-ln 下采样 + adaLN**：`1115_acoustic/config.yaml` 中 `use_mix_ln: false`（本 checkpoint 不含该分支），
+  上游 `Mixed_LayerNorm` 代码在 `modules/commons/common_layers.py`，等换用开启 mix_ln 的模型时再实现；
+  （其“下采样”是 `uniform_attention_pooling` 把 mel 级 spk embedding 池化到 phoneme，本模型同样未启用。）
+
+实测（1722 帧，Vulkan，best-of-5）：render **1228–1395 ms**（噪声范围内，融合带来的变化约 ±5%），
+cache-dit fn=2 **1055 ms**，vocoder **550 ms** → e2e ≈1.6–1.95 s。
+
+**并行发现的 CPU 侧机会**：gsv.cpp 的 ggml-audio patch 里有 CPU-only 的
+`ggml_conv_direct_1d` / `ggml_conv_direct_1d_fused`（直接卷积、无 im2col、可融合 bias/res/leaky）与
+`ggml_add_leaky_relu`，正是为 HiFiGAN 类 vocoder 设计的（我们目前用的是 im2col + mul_mat）。
+CPU vocoder 12.7 s 的瓶颈很可能可以借此大幅改善——下一步可在 CPU 后端切换这些融合 op。
+
 # M4 验收摘要（结论先行）
 
 | 验收项 | 目标 | 实测 | 状态 |

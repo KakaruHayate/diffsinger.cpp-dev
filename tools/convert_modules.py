@@ -107,7 +107,6 @@ def write_fs2_encoder(w, sd, prefix, out_prefix):
         else:
             w.add(out_prefix + rest, t)
 
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--kind", required=True, choices=["duration", "variance", "acoustic", "all"])

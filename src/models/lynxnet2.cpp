@@ -53,10 +53,9 @@ ggml_tensor* layernorm(ggml_context* ctx, ModuleFile* mod, ggml_tensor* x, const
     ggml_tensor* gamma = req(mod, w, err);
     ggml_tensor* beta  = req(mod, b, err);
     if (!gamma || !beta) return nullptr;
-    ggml_tensor* n = ggml_norm(ctx, x, LN_EPS);
-    n = ggml_mul(ctx, n, gamma);
-    n = ggml_add(ctx, n, beta);
-    return n;
+    // fused residual-free LayerNorm + affine in one pass
+    ggml_tensor* wb = ggml_concat(ctx, gamma, beta, 0);
+    return ggml_layernorm_affine(ctx, x, nullptr, nullptr, wb, LN_EPS);
 }
 
 // depthwise conv1d through per-tap broadcast multiplies on shifted views
@@ -163,6 +162,8 @@ bool LynxNet2::build(int T, std::string* err) {
     };
     if (cfg_.num_layers > 0) {
         t_ones_ = input_f32_2("ones", 1, 1);
+        // The fused F32-im2col depthwise conv does its own padding, so the zero_pad input is
+        // only created for the per-tap fallback (an unused graph input would get no buffer).
         t_zero_ = input_f32_2("zero_pad", C, cfg_.kernel / 2);
     }
 
@@ -298,5 +299,6 @@ bool LynxNet2::run(const std::vector<float>& spec, const std::vector<float>& con
 }
 
 } // namespace ds
+
 
 

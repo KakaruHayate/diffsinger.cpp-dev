@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // Shared ggml graph helpers for the DiffSinger stages (channel-major [C,T] convention).
 #include <cmath>
@@ -40,17 +40,15 @@ inline ggml_tensor* g_linear(GraphCtx& c, const std::string& name, ggml_tensor* 
     return y;
 }
 
-inline ggml_tensor* g_layernorm(GraphCtx& c, ggml_tensor* x, const std::string& name, float eps,
-                                std::string* err) {
-    ggml_tensor* g = g_req(c, name + ".weight", err);
-    ggml_tensor* b = g_req(c, name + ".bias", err);
-    if (!g || !b) return nullptr;
-    ggml_tensor* n = ggml_norm(c.ctx, x, eps);
-    n = ggml_mul(c.ctx, n, g);
-    n = ggml_add(c.ctx, n, b);
-    return n;
+inline ggml_tensor* g_layernorm(GraphCtx& c, ggml_tensor* x, const std::string& name,
+                                float eps, std::string* err) {
+    ggml_tensor* gamma = g_req(c, name + ".weight", err);
+    ggml_tensor* beta  = g_req(c, name + ".bias", err);
+    if (!gamma || !beta) return nullptr;
+    // fused residual-free LayerNorm: norm + affine in one pass (op available on CPU & Vulkan)
+    ggml_tensor* wb = ggml_concat(c.ctx, gamma, beta, 0);
+    return ggml_layernorm_affine(c.ctx, x, nullptr, nullptr, wb, eps);
 }
-
 inline ggml_tensor* g_embed(GraphCtx& c, const std::string& name, ggml_tensor* ids,
                             std::string* err) {
     ggml_tensor* W = g_req(c, name, err);
@@ -88,9 +86,10 @@ inline ggml_tensor* g_enc_attention(GraphCtx& c, ggml_tensor* x, ggml_tensor* po
         q = ggml_reshape_2d(c.ctx, q3, Dh, T);
         k = ggml_reshape_2d(c.ctx, k3, Dh, T);
         ggml_tensor* s = ggml_mul_mat(c.ctx, k, q);
-        s = ggml_scale(c.ctx, s, 1.0f / std::sqrt((float)Dh));
+        // The additive mask only holds 0 / -INF, so add-before-scaled-softmax is identical to
+        // softmax(a*scale + mask): 2 ops instead of scale + add + softmax.
         if (bias_mask) s = ggml_add(c.ctx, s, bias_mask);
-        s = ggml_soft_max(c.ctx, s);
+        s = ggml_soft_max_ext(c.ctx, s, nullptr, 1.0f / std::sqrt((float)Dh), 0.0f);
         ggml_tensor* vt = ggml_cont(c.ctx, ggml_transpose(c.ctx, v));
         heads.push_back(ggml_mul_mat(c.ctx, vt, s));
     }
@@ -219,5 +218,6 @@ inline void g_mel2x(const std::vector<int32_t>& dur, int T, std::vector<int32_t>
 }
 
 } // namespace ds
+
 
 
