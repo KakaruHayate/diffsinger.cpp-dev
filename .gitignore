@@ -1,0 +1,30 @@
+# build
+build/
+out/
+cmake-build-*/
+
+# local model weights / converted GGUF packages (never commit)
+models/
+*.gguf
+
+# local test data and debug dumps
+testdata/
+*.bin
+*.npy
+
+# research scratch (personal projects, reference audio, notes)
+_research/
+
+# ide
+.vs/
+.vscode/
+*.user
+*.suo
+
+# os
+Thumbs.db
+.DS_Store
+
+# python
+__pycache__/
+*.pyc
