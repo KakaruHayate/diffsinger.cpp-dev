@@ -182,3 +182,17 @@ test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 瀵�
   （疑 CPU fallback，需 ORT profiling 确认）；CPU 路径（ggml）比 ONNX CPU EP(MLAS) 慢约 1.9×，
   是 M4 CPU ≤18 s 的主要差距。
 - 新增工具：`tools/bench_onnx_dml.py`（同一 render case 上跑 ONNX DML/CPU EP 端到端 bench）。
+
+### M4 第 6 轮：render 帧数修正 + 复测（含 ONNX DML 对照）
+- 修复 `tools/make_render_case.py` 的 `spread()`：余数直接加到末元素会产出负数 word_div，
+  导致 duration 覆盖不全（357 vs 386 帧）。修正后 render 帧数与预算一致（386/600/1722）。
+- 复测（同 case、best-of-N，详见 [docs/PERF.md](PERF.md)）：
+
+  | case | 帧数 | ours CPU16 | ours Vulkan | VK + cache-dit fn2 | ONNX DML | ONNX CPU |
+  |---|---|---|---|---|---|---|
+  | e2e_386 | 386 | 6205 ms | 363 ms | — | 416 ms | 3125 ms |
+  | e2e_600 | 600 | 8573 ms | 504 ms | — | 2985 ms | 4517 ms |
+  | e2e_1722 | 1722 | 23649 ms | 1329 ms | 913 ms | 4671 ms | 12466 ms |
+
+- 结论：Vulkan 20 s 音频 1329 ms（cache-dit 913 ms）→ 已进入 e2e 2000/1200 ms 目标区间（未含 vocoder）；
+  DML 在 386→600 帧出现断崖（疑 CPU fallback，待 profiling）；CPU 路径比 ONNX CPU EP 慢约 1.9×。

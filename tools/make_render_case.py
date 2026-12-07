@@ -15,9 +15,17 @@ import numpy as np
 
 
 def spread(total, n, rng, lo=1, hi=8):
-    d = rng.integers(lo, hi + 1, n)
-    d = np.maximum(1, np.round(d / d.sum() * total).astype(np.int64))
-    d[-1] += total - d.sum()
+    # Random composition of 	otal into n parts, each in [lo, hi]; the remainder loop
+    # keeps every part >= lo (a plain d[-1] += remainder can go negative).
+    d = np.maximum(rng.integers(lo, hi + 1, n).astype(np.int64), lo)
+    diff = total - int(d.sum())
+    i = 0
+    while diff != 0:
+        if diff > 0:
+            d[i % n] += 1; diff -= 1
+        elif d[i % n] > lo:
+            d[i % n] -= 1; diff += 1
+        i += 1
     return d
 
 
