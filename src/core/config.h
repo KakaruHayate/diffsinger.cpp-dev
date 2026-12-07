@@ -79,6 +79,10 @@ struct Config {
     int   acoustic_channels = 1024;
     int   acoustic_layers   = 6;
     int   acoustic_kernel   = 31;
+    bool  cache_dit_enable  = false;
+    int   cache_dit_fn      = 8;
+    float cache_dit_threshold = 0.02f;
+    int   cache_dit_warmup  = 8;
 
     bool load(const std::string& path, std::string* err);
 };

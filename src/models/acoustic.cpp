@@ -577,7 +577,7 @@ bool AcousticStage::run_aux(const std::vector<float>& condition, int T, std::vec
 bool AcousticStage::run_reflow(const std::vector<float>& condition,
                               const std::vector<float>& aux_mel, const std::vector<float>& noise,
                               float depth, int steps, int T, std::vector<float>* mel,
-                              std::string* err) {
+                              std::string* err, bool cache_dit, int cache_fn, int cache_warmup) {
     const int M = cfg_.mel_bins;
     const float k = (cfg_.spec_max - cfg_.spec_min) / 2.0f;
     const float b = (cfg_.spec_max + cfg_.spec_min) / 2.0f;
@@ -588,6 +588,8 @@ bool AcousticStage::run_reflow(const std::vector<float>& condition,
     }
     const int n_steps = std::max(1, steps);
     const float dt = (1.0f - t_start) / (float)n_steps;
+    const int fn = cache_dit ? std::max(1, cache_fn) : 1;
+    const int warm = cache_dit ? std::max(0, cache_warmup) : 0;
     const char* rf_dump = getenv("DS_ACOUSTIC_REFLOW_DUMP");
     auto write_f32 = [&](const char* nm, const std::vector<float>& buf) {
         if (!rf_dump) return;
@@ -601,8 +603,12 @@ bool AcousticStage::run_reflow(const std::vector<float>& condition,
     write_f32("rf_noise", noise);
     for (int s = 0; s < n_steps; s++) {
         const float t = ((float)s * dt + t_start) * cfg_.time_scale_factor;
-        if (!velocity_.run(x, condition, t, T, &v, err)) return false;
-        if (s == 0) { write_f32("rf_v0", v); }
+        // cache-dit: reuse the previous velocity for `fn - 1` steps after a fresh evaluation.
+        const bool fresh = !cache_dit || s < warm || ((s - warm) % fn == 0);
+        if (fresh) {
+            if (!velocity_.run(x, condition, t, T, &v, err)) return false;
+            if (s == 0) { write_f32("rf_v0", v); }
+        }
         for (size_t i = 0; i < x.size(); i++) x[i] += v[i] * dt;
         if (s == 0) { write_f32("rf_x1", x); }
     }

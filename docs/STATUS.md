@@ -148,3 +148,20 @@ test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 瀵�
 - 现状与 M4 目标：VK acoustic 600 帧已从 1.11 s 降到 0.43 s；按 1722 帧外推 acoustic ≈1.5 s（仍含
   diffusion 每步 FP32 shader 成本），CPU ≈30 s（目标 18 s）。剩余重点：CPU diffusion 计算效率（每步 ~540 ms）、
   Vulkan matmul 精度/性能（f16 激活或 F32 accumulate 策略）、cache-dit、以及 M3 声码器后才可做真正 20 s e2e 验收。
+
+### M4 第 4 轮：cache-dit 实现与 CPU 线程/精度开关实测
+- **cache-dit**（`acoustic.cache_dit` + 环境变量 `DS_CACHE_DIT="fn[,warmup]"`）：每 fn 步重算一次
+  velocity，中间步复用；默认 **enable=false**（关闭时与全步采样逐位一致，对拍 PASS）。
+  实测（acoustic 600 帧 / 20 步、同一 noise，与全步采样比较）：
+  | 配置 | CPU 8t | Vulkan best | mel 偏差 max / mean |
+  |---|---|---|---|
+  | 全步 | 10560 ms | 434 ms | — |
+  | fn=2 | 5379 ms | 262 ms | 0.321 / 0.044 |
+  | fn=3 | 3912 ms | 226 ms | 0.431 / 0.061 |
+  | fn=4 | 2979 ms | 177 ms | 0.876 / 0.121 |
+  （mel 量程约 [-11.2, 2.8]）→ fn=2 可作为“快速预览”档，默认仍用全步；参数需按质量要求再扫。
+- **CPU 线程扩展性**：600 帧/20 步 8t 10560 ms → 16t **7621 ms** → 32t 7517 ms（16t 后饱和）。
+- **Vulkan coopmat2**：`GGML_VK_DISABLE_COOPMAT2=1` 时 600 帧 467 ms（基线 434 ms），说明当前
+  F32 路径基本不走 coopmat2；tensor-core 提速需要 f16 激活路径（P2，尚未实现）。
+- 按 1722 帧外推（acoustic 单阶段）：Vulkan 全步 ≈1.25 s、fn=2 ≈0.75 s；CPU 全步 ≈22 s（16t）、
+  fn=2 ≈15.4 s。含 variance/vocoder 的 20 s e2e 仍需 M3 声码器后才能最终验收。

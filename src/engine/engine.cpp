@@ -123,8 +123,19 @@ bool Engine::run_acoustic(const AcousticInputs& in, float depth, int steps, cons
     } else {
         gen_normal_noise(nz.size(), seed, &nz);
     }
+    bool cd_enable = cfg_.cache_dit_enable;
+    int  cd_fn = std::max(1, cfg_.cache_dit_fn);
+    int  cd_warm = std::max(0, cfg_.cache_dit_warmup);
+    if (const char* cde = getenv("DS_CACHE_DIT")) {
+        // DS_CACHE_DIT="fn[,warmup]" enables cache-dit with explicit parameters
+        cd_enable = true;
+        cd_fn = std::max(1, std::atoi(cde));
+        const char* comma = std::strchr(cde, ',');
+        cd_warm = comma ? std::max(0, std::atoi(comma + 1)) : 0;
+    }
     std::vector<float> out_mel;
-    if (!acoustic_.run_reflow(condition, aux, nz, depth, steps, T, &out_mel, err)) return false;
+    if (!acoustic_.run_reflow(condition, aux, nz, depth, steps, T, &out_mel, err,
+                              cd_enable, cd_fn, cd_warm)) return false;
     if ((int)out_mel.size() != M * T) { if (err) *err = "mel size mismatch"; return false; }
     *mel = std::move(out_mel);
     *n_frames = T;

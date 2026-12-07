@@ -35,7 +35,8 @@ public:
     // rectified-flow sampling: mel [mel_bins,T] channel-major; noise same shape
     bool run_reflow(const std::vector<float>& condition, const std::vector<float>& aux_mel,
                     const std::vector<float>& noise, float depth, int steps, int T,
-                    std::vector<float>* mel, std::string* err);
+                    std::vector<float>* mel, std::string* err,
+                    bool cache_dit = false, int cache_fn = 1, int cache_warmup = 0);
 
 private:
     Backend*     backend_ = nullptr;

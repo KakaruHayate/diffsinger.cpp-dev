@@ -136,6 +136,13 @@ bool Config::load(const std::string& path, std::string* err) {
             acoustic_layers   = geti(a["backbone"], "layers", acoustic_layers);
             acoustic_kernel   = geti(a["backbone"], "kernel", acoustic_kernel);
         }
+        if (a.contains("cache_dit")) {
+            const auto& cd = a["cache_dit"];
+            cache_dit_enable    = getb(cd, "enable", cache_dit_enable);
+            cache_dit_fn        = geti(cd, "fn", cache_dit_fn);
+            cache_dit_threshold = getf(cd, "threshold", cache_dit_threshold);
+            cache_dit_warmup    = geti(cd, "warmup", cache_dit_warmup);
+        }
         if (a.contains("aux")) {
             aux_channels = geti(a["aux"], "channels", aux_channels);
             aux_layers   = geti(a["aux"], "layers", aux_layers);
