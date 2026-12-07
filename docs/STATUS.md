@@ -88,3 +88,25 @@ test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 瀵�
   - 回归：duration / acoustic / pitch×3 / variance×2 / engine ABI 全 PASS。
 - 性能（CPU 8 线程，140 帧）：pitch ≈ 0.70 s（20 步 512ch）、variance ≈ 0.49 s（20 步 384ch×3 特征），
   后续 M4 与 acoustic 一起做每步 graph/gallocr 复用优化。
+
+### M4 性能（进行中）
+- LYNXNet2 增加 **按 T 缓存的 graph/gallocr**（避免每步重建 context/graph/分配 256MB arena）；
+  pitch / variance / acoustic 三处 diffusion 共用同一实现，对拍回归全部保持 PASS。
+- 实测（CPU 8 线程 vs Vulkan RTX2070，取 best of 3–5，已剔除首轮 pipeline 编译）：
+  | 阶段 | 帧数/步数 | CPU | Vulkan | 加速 |
+  |---|---|---|---|---|
+  | acoustic | 120 / 20 | 2485 ms | **286 ms** | 8.7× |
+  | variance | 140 / 20 | 530 ms | **79 ms** | 6.7× |
+  | pitch | 140 / 20 | 854 ms | **85 ms** | 10× |
+  首次调用 Vulkan init ~1.1–1.4 s（设备初始化 + shader/pipeline 编译，进程级一次性）。
+- Vulkan 精度（同一 noise 对参考）：
+  - acoustic mel max **0.0425**（`GGML_VK_DISABLE_F16=1` 后 **0.0109**）；
+  - pitch max **0.0089**；variance max **0.148**（breathiness/voicing 量程 76，约 0.2%，关闭 f16 几乎不变）。
+  - 结论：在正式采用 Vulkan 前需做精度收敛（优先检查 Vulkan 端激活/归一化是否走 f16、以及 F32 matmul 精度开关），
+    或按 P1 策略对精度敏感阶段保留 CPU/f32。
+- 下一步（M4 剩余）：
+  1. 生成大 T（~600–1722 帧）用例测缩放，核对 20 s 音频 Vulkan e2e ≤2.0 s 目标；
+  2. 减少每步 host 往返（把 20 步采样放进一次图提交 / 或减少 graph_compute 次数）；
+  3. Vulkan 精度收敛（DISABLE_COOPMAT2 / F32 matmul prec / 关键算子回退）与精度-性能曲线；
+  4. cache-dit（默认关，需重扫参数）与 conditioner cache 复用；
+  5. 端到端入口（duration→variance→acoustic，pitch 仅显示）与整体 bench；vocoder 仍属 M3，尚未实现。
