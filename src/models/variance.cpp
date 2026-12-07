@@ -1,4 +1,4 @@
-﻿#include "models/variance.h"
+#include "models/variance.h"
 
 #include <algorithm>
 #include <cmath>
@@ -118,6 +118,11 @@ bool VarianceStage::run(const VarianceInputs& in, VarianceOutputs* out, std::str
         if (!g_run_graph(backend_, ctx, cond, &var_cond, feeds, "variance-cond", err)) {
             ggml_free(ctx);
             return false;
+        }
+        if (const char* vd = getenv("DS_VAR_DUMP")) {
+            std::string path = std::string(vd) + "/var_cond.f32";
+            FILE* fp = std::fopen(path.c_str(), "wb");
+            if (fp) { std::fwrite(var_cond.data(), sizeof(float), var_cond.size(), fp); std::fclose(fp); }
         }
         ggml_free(ctx);
     }

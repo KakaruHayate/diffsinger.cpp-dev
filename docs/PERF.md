@@ -56,3 +56,22 @@ python tools\bench_onnx_dml.py --iters 5
   block5 0.095 → x_norm 0.091，误差在预处理/首层即出现并随层累积，与“Vulkan 算子精度”一致。
 - 结论：Vulkan 采用前建议 `GGML_VK_DISABLE_F16=1`（acoustic 类图必须），variance 类图还需逐算子定位；
   或对精度敏感阶段保留 CPU。
+
+## 补充：Vulkan 精度逐算子定位 + cache-dit 档位（第 9 轮）
+- 新增 `DS_VAR_DUMP`（variance_cond dump）用于 CPU/VK 中间量对照：var_cond max diff **0.0060**
+  （相对 0.65%），说明预处理/编码器差异很小，主要偏差来自 velocity 内部。
+- LynxNet2 逐层相对误差（CPU vs Vulkan，最后一步）：x_inproj 0.53%、x_cond 0.26%、block0 0.24%、
+  block5 0.73%、x_norm 1.45%——**误差从第一层就存在且保持约 0.2–0.9% 的相对量级**，与 fp16 级运算精度一致，
+  不是某个单一算子的问题；`DS_VK_F32_MM` / `GGML_VK_DISABLE_F16` 对 variance 图无效（对 acoustic 有效）。
+- 结论（Vulkan 精度策略）：
+  - **acoustic/mel 路径**：必须 `GGML_VK_DISABLE_F16=1`（mel 0.011，性能不降）；
+  - **variance/pitch**：Vulkan 残余约 0.2%（量程 76 的 breathiness/voicing）、pitch 0.006–0.009；
+    按“f32 红线只针对 vocoder”的策略可接受，若需精确保真则走 CPU（variance 1722 帧约 4.3 s）。
+- cache-dit 档位（默认关闭，`--cache-dit N` / `DS_CACHE_DIT="fn[,warmup]"`）：
+  | 档位 | Vulkan 1722f e2e | CPU16 1722f e2e | mel 偏差 vs 全步 (max/mean) |
+  |---|---|---|---|
+  | 全步（默认，质量档） | 1329 ms | 23.7 s | — |
+  | fn=2（快速档） | **913 ms** | **14.0 s** | 0.32 / 0.044 |
+  | fn=4（极速档） | ~700 ms（600f 实测 177 ms） | ~10 s | 0.88 / 0.121 |
+  mel 量程约 14；质量档默认保持全步，快速档满足 CPU ≤18 s 与 VK cache-dit ≤1.2 s 目标。
+  感知/ABX 扫描待 M3 vocoder 就绪后补做。

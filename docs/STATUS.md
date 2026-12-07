@@ -210,3 +210,11 @@ test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 瀵�
   开关均不敏感（激活/预处理算子精度问题），pitch 0.0089 → 0.0061（strict）。
 - LynxNet2 中间量 dump：误差在 x_cond/x_inproj 即出现（0.05–0.08）并随 block 累积，确认是 Vulkan
   算子精度而非采样逻辑；CPU 路径仍与参考一致。
+
+### M4 第 9 轮：Vulkan 精度定位结论 + cache-dit 档位定稿
+- `DS_VAR_DUMP` 对照：var_cond 差异仅 0.006（0.65%），主要偏差在 velocity 内部；逐层相对误差
+  0.2–0.9%（x_inproj 0.53%、block5 0.73%、x_norm 1.45%）→ 属 fp16 级运算精度，非单一算子问题；
+  acoustic 用 `GGML_VK_DISABLE_F16=1`（mel 0.011，性能不降），variance/pitch Vulkan 残余 ~0.2% 按
+  “f32 红线仅 vocoder”策略接受，精确保真走 CPU。
+- cache-dit 档位定稿：全步（默认质量档）/ fn=2（快速档：VK 913 ms、CPU 14.0 s，mel 偏差 0.32）、
+  fn=4（极速档：VK ~0.7 s、CPU ~10 s，偏差 0.88）；默认仍关闭，感知扫描待 M3。
