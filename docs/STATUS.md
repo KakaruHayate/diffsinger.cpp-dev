@@ -196,3 +196,10 @@ test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 瀵�
 
 - 结论：Vulkan 20 s 音频 1329 ms（cache-dit 913 ms）→ 已进入 e2e 2000/1200 ms 目标区间（未含 vocoder）；
   DML 在 386→600 帧出现断崖（疑 CPU fallback，待 profiling）；CPU 路径比 ONNX CPU EP 慢约 1.9×。
+
+### M4 第 7 轮：CPU 缩放/缓存档达标与 ONNX DML 图分析
+- CPU（1722 帧，20 步）：8t 34.2 s、16t 23.7 s、32t 22.6 s；**CPU + cache-dit fn=2 = 14.0 s**（≤18 s 目标，
+  快速档达成），全步 23.7 s 仍超目标。
+- ONNX acoustic 图 profiling：104 个 CPUEP 节点（Loop/控制流）+ 6366 DML 节点；DML 断崖（386→600 帧
+  0.25→1.87 s）与 shape/分区敏感性相关，需 DML 调试日志定位；保留 CPU EP 对照口径。新增
+  `tools/profile_onnx_dml.py`。

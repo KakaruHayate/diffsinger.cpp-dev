@@ -1,41 +1,38 @@
-# 性能对照：diffsinger.cpp vs ONNX Runtime (DML / CPU)
+﻿# 鎬ц兘瀵圭収锛歞iffsinger.cpp vs ONNX Runtime (DML / CPU)
 
-同一台机器、同一会话内测得（RTX 2070 / CPU 16 物理核）。端到端 = duration → variance →
-acoustic（pitch 不在 acoustic 链路上；vocoder 属 M3，尚未实现，未计入）。输入为
-`tools/make_render_case.py` 生成的同一批 case：两条流水线使用同一份 tokens / word 预算 / f0 曲线，
-duration 帧数与 word 预算一致（386 / 600 / 1722 帧）。
-
-复现：
-```powershell
+鍚屼竴鍙版満鍣ㄣ€佸悓涓€浼氳瘽鍐呮祴寰楋紙RTX 2070 / CPU 16 鐗╃悊鏍革級銆傜鍒扮 = duration 鈫?variance 鈫?acoustic锛坧itch 涓嶅湪 acoustic 閾捐矾涓婏紱vocoder 灞?M3锛屽皻鏈疄鐜帮紝鏈鍏ワ級銆傝緭鍏ヤ负
+`tools/make_render_case.py` 鐢熸垚鐨勫悓涓€鎵?case锛氫袱鏉℃祦姘寸嚎浣跨敤鍚屼竴浠?tokens / word 棰勭畻 / f0 鏇茬嚎锛?duration 甯ф暟涓?word 棰勭畻涓€鑷达紙386 / 600 / 1722 甯э級銆?
+澶嶇幇锛?```powershell
 python tools\bench_onnx_dml.py --iters 5
 .\build\Release\diffsinger-cli.exe render --model models\full --input testdata\e2e_1722\render_case.bin \
     --out testdata\e2e_1722\mel_vk.bin --backend vulkan --steps 20 --iters 3
 ```
 
-## 端到端（ms，best of N；ONNX 取 5 次最小值，本引擎取 3 次最小值）
+## 绔埌绔紙ms锛宐est of N锛汷NNX 鍙?5 娆℃渶灏忓€硷紝鏈紩鎿庡彇 3 娆℃渶灏忓€硷級
 
-| case | 帧数(T) | ours CPU16 | ours Vulkan | ours VK + cache-dit fn=2 | ONNX DML | ONNX CPU |
+| case | 甯ф暟(T) | ours CPU16 | ours Vulkan | ours VK + cache-dit fn=2 | ONNX DML | ONNX CPU |
 |---|---|---|---|---|---|---|
-| e2e_386 | 386 | 6205 | **363** | — | 416 | 3125 |
-| e2e_600 | 600 | 8573 | **504** | — | 2985 | 4517 |
-| e2e_1722（≈20 s 音频） | 1722 | 23649 | **1329** | **913** | 4671 | 12466 |
+| e2e_386 | 386 | 6205 | **363** | 鈥?| 416 | 3125 |
+| e2e_600 | 600 | 8573 | **504** | 鈥?| 2985 | 4517 |
+| e2e_1722锛堚増20 s 闊抽锛?| 1722 | 23649 | **1329** | **913** | 4671 | 12466 |
 
-阶段拆分（ONNX DML，1722 帧）：duration 123 ms、variance 1159 ms、acoustic 3372 ms。
+闃舵鎷嗗垎锛圤NNX DML锛?722 甯э級锛歞uration 123 ms銆乿ariance 1159 ms銆乤coustic 3372 ms銆?
+## 瑙傚療
+- **Vulkan vs ONNX DML**锛氬皬 case 鎺ヨ繎锛?63 vs 416 ms锛夛紱20 s 闊抽 1329 vs 4671 ms锛?*3.5脳**锛夛紝
+  cache-dit fn=2 鍚?913 ms锛?*5.1脳**锛夈€?- **DML 瀛樺湪褰㈢姸鏂礀**锛?86鈫?00 甯?e2e 浠?416鈫?985 ms锛坴ariance 140鈫?94銆乤coustic 251鈫?866锛夛紝
+  鑰?ONNX CPU EP 鍩烘湰绾挎€э紙3125鈫?517锛夈€傛帹娴嬪ぇ shape 涓?DML EP 鍙戠敓 CPU fallback 鎴栧垎鍖洪噸缂栬瘧锛?  寰?ORT profiling 纭锛涘洜姝よ〃涓悓鏃剁粰鍑?CPU EP 浣滀负绋冲畾鍙傜収銆傛鍓嶈皟鐮斾腑 DML e2e 1.32 s@1722 甯?  鏉ヨ嚜鍙︿竴浠藉鍑哄浘锛堟爣鍑?1115 瀵煎嚭锛屽彲鑳藉甫鏇村铻嶅悎锛夛紝涓庢湰浠撹嚜娴嬪彛寰勪笉鍚屻€?- **CPU 璺緞鏄煭鏉?*锛氭湰寮曟搸 CPU16 鍦?1722 甯?23.6 s锛岃€?ONNX CPU EP锛圡LAS GEMM锛?2.5 s锛岀害 1.9脳锛?  M4 鐨?CPU 鈮?8 s 鐩爣鏈揪锛圤NNX CPU 杈炬爣浠呰鏄?CPU 妯″瀷渚у彲琛岋級銆?- Vulkan 鏁板€间笌 f32 鍙傝€冨亸宸細acoustic mel max 0.0425锛坄GGML_VK_DISABLE_F16=1` 鍚?0.0109锛夈€?  pitch 0.0089銆乿ariance 鈮?.148锛堥噺绋?76 鐨?0.2%锛夛紱CPU 璺緞涓庡弬鑰冧竴鑷达紙鈮?e-4锛夈€?
+## 宸茬煡闂 / 涓嬩竴姝?1. DML 鏂礀鍘熷洜锛圤RT profiling / node placement 鏃ュ織锛夛紝蹇呰鏃跺浐瀹?session 涓?shape 鐨勯厤瀵瑰彛寰勶紱
+2. CPU 璺緞鎻愰€燂紙GEMM 搴?骞惰绛栫暐銆乫16 鏉冮噸鍦?CPU 鐨勬敹鐩婏級锛岀洰鏍?1722 甯?鈮?8 s锛?3. Vulkan 绮惧害鏀舵暃绛栫暐锛坒16 婵€娲?+ F32 accumulate 鎴栨晱鎰熺畻瀛愬洖閫€锛夛紱
+4. cache-dit 璐ㄩ噺闂ㄦ鎵弿鍚庡喅瀹氶粯璁ゆ。锛涜ˉ M3 vocoder 鍚庡仛鍚０鐮佸櫒鐨?20 s e2e 楠屾敹銆?
 
-## 观察
-- **Vulkan vs ONNX DML**：小 case 接近（363 vs 416 ms）；20 s 音频 1329 vs 4671 ms（**3.5×**），
-  cache-dit fn=2 后 913 ms（**5.1×**）。
-- **DML 存在形状断崖**：386→600 帧 e2e 从 416→2985 ms（variance 140→994、acoustic 251→1866），
-  而 ONNX CPU EP 基本线性（3125→4517）。推测大 shape 下 DML EP 发生 CPU fallback 或分区重编译，
-  待 ORT profiling 确认；因此表中同时给出 CPU EP 作为稳定参照。此前调研中 DML e2e 1.32 s@1722 帧
-  来自另一份导出图（标准 1115 导出，可能带更多融合），与本仓自测口径不同。
-- **CPU 路径是短板**：本引擎 CPU16 在 1722 帧 23.6 s，而 ONNX CPU EP（MLAS GEMM）12.5 s，约 1.9×；
-  M4 的 CPU ≤18 s 目标未达（ONNX CPU 达标仅说明 CPU 模型侧可行）。
-- Vulkan 数值与 f32 参考偏差：acoustic mel max 0.0425（`GGML_VK_DISABLE_F16=1` 后 0.0109）、
-  pitch 0.0089、variance ≈0.148（量程 76 的 0.2%）；CPU 路径与参考一致（≈1e-4）。
-
-## 已知问题 / 下一步
-1. DML 断崖原因（ORT profiling / node placement 日志），必要时固定 session 与 shape 的配对口径；
-2. CPU 路径提速（GEMM 库/并行策略、f16 权重在 CPU 的收益），目标 1722 帧 ≤18 s；
-3. Vulkan 精度收敛策略（f16 激活 + F32 accumulate 或敏感算子回退）；
-4. cache-dit 质量门槛扫描后决定默认档；补 M3 vocoder 后做含声码器的 20 s e2e 验收。
+## 补充：CPU 路径与 DML 分析（第 7 轮）
+- CPU 线程扩展（1722 帧，20 步，acoustic e2e）：8t **34.2 s** / 16t **23.7 s** / 32t **22.6 s**
+  （该机为 Xeon E5-2675 v3 16C/32T @1.8 GHz，AVX2；16t 后接近饱和）。
+- CPU + cache-dit fn=2：1722 帧 e2e **14.0 s**（acoustic 9.9 s）→ 满足 CPU ≤18 s 目标（快速档）；
+  全步 CPU 23.7 s 仍高于目标。
+- ONNX 图结构分析（`tools/profile_onnx_dml.py`，ORT profiling JSON）：
+  - acoustic 图含 **104 个 CPUExecutionProvider 节点**（Loop/控制流）+ 6366 个 DML 节点；
+    即 20 步采样在 ONNX 里以图内 Loop 执行，DML 与 CPU 之间存在每步/每分区往返。
+  - 合成输入下（tokens=帧数）两种 shape 的 DML 时间都约 2.5 s，而渲染 case 的 token 数很小
+    （32/48）时 386 帧仅 0.25 s、600 帧却 1.87 s → 断崖与 **DML 对具体 shape/分区的敏感性**相关，
+    不是简单的帧数线性效应。需要 ORT DML 调试日志进一步定位；对照表中保留 CPU EP 作为稳定参照。
