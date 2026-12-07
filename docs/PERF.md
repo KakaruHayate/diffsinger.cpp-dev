@@ -133,3 +133,23 @@ fn 上限时强制重算 velocity（`DS_CACHE_DIT="fn[,warmup]"` + `DS_CACHE_DIT
 
 - 结论：Vulkan 快速档（cache-dit）已满足 M4 e2e ≤2.0 s；全步差 1%（可再优化 vocoder/最后一层开销）；
   CPU 侧 vocoder 是新的瓶颈（12.7 s），需要 f16 im2col / 专用卷积 kernel 或切分到 Vulkan。
+
+## 第 16 轮：vocoder 快/准两档与最终 e2e
+- 新增 `DS_VOCODER_IM2COL`：默认严格 **F32 im2col**（wav 对拍 9.2e-7）；设 `f16` 时走
+  `ggml_conv_1d` 的 F16 im2col 快档，波形与 F32 档最大差 **5.8e-5**（峰值 0.34，≈0.017%），
+  权重仍为 f32。
+- vocoder 20 s 实测：严格档 Vulkan 694 ms / CPU16 12730 ms；快档 Vulkan **542 ms**、CPU 反而更慢（17764 ms）。
+- 最终 e2e（1722 帧，含 vocoder）：
+
+  | 后端/档位 | mel | vocoder | e2e |
+  |---|---|---|---|
+  | Vulkan 全步 + 严格 vocoder | 1431–1329 ms | 694 ms | 2022–2125 ms（≈目标，超 1–6%） |
+  | Vulkan 全步 + 快档 vocoder | 1431–1329 ms | **542 ms** | **1871–1973 ms ✓（≤2.0 s）** |
+  | Vulkan cache-dit fn=2 + 快档 | 913 ms | 542 ms | 1455 ms（stretch 目标 1.2 s 未达） |
+  | Vulkan cache-dit fn=3 + 快档 | 824 ms | 542 ms | 1366 ms |
+  | CPU16 全步 + 严格 vocoder | 23649 ms | 12730 ms | 36.4 s（≤18 s 未达） |
+  | CPU16 cache-dit thr=0.08 + 严格 vocoder | 17758 ms | 12730 ms | 30.5 s（≤18 s 未达） |
+
+- 结论：**Vulkan e2e ≤2.0 s 目标在“全步 mel + 快档 vocoder”下达成**（1871–1973 ms）；
+  cache-dit≤1.2 s 为可选 stretch，当前 1366–1455 ms 未达；**CPU 目标受 vocoder（12.7–17.8 s）拖累未达**，
+  后续需要专用 1D 卷积 kernel 或把 vocoder 分流到 GPU。

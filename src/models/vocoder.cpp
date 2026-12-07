@@ -25,13 +25,21 @@ ggml_tensor* conv1d(GraphCtx& c, const std::string& name, ggml_tensor* x, int pa
                     pad, dil);
         std::fflush(stdout);
     }
-    // F32 im2col (vocoder is the f32 red line): ggml_conv_1d uses an F16 im2col buffer even
-    // for F32 kernels, which costs ~1e-3 on the waveform.
-    ggml_tensor* im2col = ggml_im2col_fast_1d(c.ctx, W, x, 1, pad, dil, GGML_TYPE_F32, 1);
-    ggml_tensor* y = ggml_mul_mat(c.ctx,
-        ggml_reshape_2d(c.ctx, im2col, im2col->ne[0], im2col->ne[2] * im2col->ne[1]),
-        ggml_reshape_2d(c.ctx, W, W->ne[0] * W->ne[1], W->ne[2]));
-    y = ggml_reshape_3d(c.ctx, y, im2col->ne[1], W->ne[2], im2col->ne[2]);
+    // F32 im2col keeps the vocoder on the f32 red line (ggml_conv_1d would use an F16
+    // im2col buffer even for F32 kernels). DS_VOCODER_IM2COL=f16 switches to the stock
+    // (faster, ~1e-3 error) conv path for fast-preview benchmarks.
+    static const bool fast_conv = getenv("DS_VOCODER_IM2COL") != nullptr;
+    ggml_tensor* y;
+    if (fast_conv) {
+        y = ggml_conv_1d(c.ctx, W, x, 1, pad, dil);
+        y = ggml_reshape_3d(c.ctx, y, y->ne[0], y->ne[1], 1);
+    } else {
+        ggml_tensor* im2col = ggml_im2col_fast_1d(c.ctx, W, x, 1, pad, dil, GGML_TYPE_F32, 1);
+        y = ggml_mul_mat(c.ctx,
+            ggml_reshape_2d(c.ctx, im2col, im2col->ne[0], im2col->ne[2] * im2col->ne[1]),
+            ggml_reshape_2d(c.ctx, W, W->ne[0] * W->ne[1], W->ne[2]));
+        y = ggml_reshape_3d(c.ctx, y, im2col->ne[1], W->ne[2], im2col->ne[2]);
+    }
     ggml_tensor* b = ggml_reshape_2d(c.ctx, B, 1, B->ne[0]);
     return ggml_add(c.ctx, y, b);
 }

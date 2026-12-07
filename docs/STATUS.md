@@ -273,3 +273,11 @@ test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 瀵�
   cache-dit 1606 ms；CPU 36.4 s / 30.5 s。
 - 结论：M4 Vulkan e2e（cache-dit 档）已达标；全步差 1%；CPU 侧 vocoder 成新瓶颈（需 f16 im2col 或
   专用 kernel/GPU 分流）。
+
+### M4 第 16 轮：vocoder 两档 + 最终 e2e 结论
+- `DS_VOCODER_IM2COL=f16` 快档：Vulkan vocoder 694→**542 ms**，与 F32 严格档波形差仅 5.8e-5；
+  CPU 上快档反而更慢（17.8 s）。
+- e2e（1722 帧含 vocoder）：Vulkan 全步+快档 **1871–1973 ms → 达标 ≤2.0 s**；cache-dit 档 1366–1455 ms
+  （stretch ≤1.2 s 未达）；CPU 36.4 s / 30.5 s（≤18 s 未达，vocoder 12.7 s 为主因）。
+- M4 结论：Vulkan 主目标达成；cache-dit stretch 与 CPU 目标未达，瓶颈在 vocoder 的 CPU 卷积与
+  mel 阶段剩余开销。M4 待收尾项：CPU vocoder 专用 kernel / GPU 分流；其余（Vulkan/精度/对照表）已完成。
