@@ -281,3 +281,10 @@ test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 瀵�
   （stretch ≤1.2 s 未达）；CPU 36.4 s / 30.5 s（≤18 s 未达，vocoder 12.7 s 为主因）。
 - M4 结论：Vulkan 主目标达成；cache-dit stretch 与 CPU 目标未达，瓶颈在 vocoder 的 CPU 卷积与
   mel 阶段剩余开销。M4 待收尾项：CPU vocoder 专用 kernel / GPU 分流；其余（Vulkan/精度/对照表）已完成。
+
+### M4 第 17 轮：f16 权重 vocoder 结论（CPU/Vulkan 均不可用）
+- f16w 权重（98 convs）实测：CPU16 快档 **18233 ms**（比 f32 12730 ms 更慢，f16 转换开销）；
+  Vulkan 直接触发 ggml-vulkan 断言 `src0->type == GGML_TYPE_F32`（该图有 op 不支持 f16 权重）。
+- 结论：vocoder 保持 **f32 权重 + 可选 f16 im2col 快档**；CPU 侧需要专用 1D 卷积 kernel（或 GPU 分流）
+  才能压到目标，属于 M4 剩余工程项，不是配置即可解决的。
+- 现状（含 vocoder，1722 帧）：Vulkan 全步+快档 1871–1973 ms ✓；CPU 30.5–36.4 s ✗。
