@@ -112,8 +112,8 @@ int main(int argc, char** argv) {
     if (!read_all(case_dir + "/noise.bin", &nb)) { std::printf("cannot read noise.bin\n"); return 1; }
     std::vector<float> noise((size_t)cfg.mel_bins * n_frames);
     const float* nrow = (const float*)nb.data();
-    for (int t = 0; t < n_frames; t++)
-        for (int m = 0; m < cfg.mel_bins; m++) noise[(size_t)m * n_frames + t] = nrow[(size_t)t * cfg.mel_bins + m];
+    // channel-major vector index is t*M + m; file rows are (T, M) -> identical flat order
+    std::memcpy(noise.data(), nrow, noise.size() * sizeof(float));
     std::vector<float> mel_final;
     if (!stage.run_reflow(condition, mel, noise, 0.6f, 20, n_frames, &mel_final, &err)) {
         std::printf("reflow: %s\n", err.c_str()); return 1;
@@ -122,4 +122,5 @@ int main(int argc, char** argv) {
     std::printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;
 }
+
 

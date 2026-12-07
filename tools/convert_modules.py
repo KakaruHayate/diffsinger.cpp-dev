@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Convert DiffSinger checkpoints (duration / variance / acoustic) to modular GGUF.
 
 Usage:
@@ -214,7 +214,8 @@ def conv_acoustic(out, sd, cfg, dtype):
             ac.add(rest, t, split_dwconv=is_dwconv_key(r))
         elif rest.startswith("aux_decoder."):
             r = rest[len("aux_decoder."):]
-            ac.add(rest, t, split_dwconv=is_dwconv_key(r))
+            split_conv = r.endswith("inconv.weight") or r.endswith("outconv.weight")
+            ac.add(rest, t, split_conv=split_conv, split_dwconv=is_dwconv_key(r))
         elif rest.startswith("fs2."):
             r = rest[len("fs2."):]
             if r.startswith("dur_predictor.") or r == "midi_embed.weight":
@@ -314,6 +315,7 @@ def write_config(out, cfg, kind):
 
 if __name__ == "__main__":
     main()
+
 
 
 

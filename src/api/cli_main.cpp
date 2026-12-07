@@ -1,4 +1,4 @@
-// diffsinger-cli: inspect / duration / bench (M1)
+﻿// diffsinger-cli: inspect / duration / bench (M1)
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -38,6 +38,31 @@ bool read_case(const std::string& path, Case* c) {
     c->spk.resize(384);
     if (!rd(c->spk.data(), 384 * 4)) return false;
     return true;
+}
+
+struct AcousticCase {
+    int32_t n_tokens = 0, n_frames = 0;
+    std::vector<int32_t> tokens, languages, durations;
+    std::vector<float> f0, br, vc, tn, gender, velocity, spk;  // spk row-major [T,384]
+};
+
+bool read_acoustic_case(const std::string& path, AcousticCase* c) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+    auto rd = [&](void* p, size_t n) { return (bool)f.read((char*)p, (std::streamsize)n); };
+    if (!rd(&c->n_tokens, 4) || !rd(&c->n_frames, 4)) return false;
+    const int Tph = c->n_tokens, T = c->n_frames;
+    c->tokens.resize(Tph); c->languages.resize(Tph); c->durations.resize(Tph);
+    if (!rd(c->tokens.data(), Tph * 4) || !rd(c->languages.data(), Tph * 4) ||
+        !rd(c->durations.data(), Tph * 4)) return false;
+    auto rdv = [&](std::vector<float>* v) {
+        v->resize(T);
+        return rd(v->data(), (size_t)T * 4);
+    };
+    if (!rdv(&c->f0) || !rdv(&c->br) || !rdv(&c->vc) || !rdv(&c->tn) ||
+        !rdv(&c->gender) || !rdv(&c->velocity)) return false;
+    c->spk.resize((size_t)T * 384);
+    return rd(c->spk.data(), c->spk.size() * 4);
 }
 
 void usage() {
@@ -117,6 +142,67 @@ int cmd_duration(const std::string& model_dir, const std::string& in_path, const
     return 0;
 }
 
+int cmd_acoustic(const std::string& model_dir, const std::string& in_path, const std::string& out_path,
+                 const std::string& noise_path, ds_backend backend, int threads, float depth, int steps,
+                 uint32_t seed, int iters) {
+    AcousticCase c;
+    if (!read_acoustic_case(in_path, &c)) { std::printf("failed to read case: %s\n", in_path.c_str()); return 1; }
+    std::vector<float> noise;
+    if (!noise_path.empty()) {
+        std::ifstream nf(noise_path, std::ios::binary | std::ios::ate);
+        if (!nf) { std::printf("cannot read noise: %s\n", noise_path.c_str()); return 1; }
+        const size_t n = (size_t)nf.tellg() / 4;
+        noise.resize(n);
+        nf.seekg(0);
+        nf.read((char*)noise.data(), (std::streamsize)(n * 4));
+        if ((int)noise.size() != c.n_frames * 128) { std::printf("noise size mismatch\n"); return 1; }
+    }
+    ds_options opts = {};
+    opts.backend = backend;
+    opts.n_threads = threads;
+    ds_engine* eng = nullptr;
+    auto t0 = std::chrono::steady_clock::now();
+    if (ds_engine_create(model_dir.c_str(), &opts, &eng) != 0) {
+        std::printf("engine init failed: %s\n", ds_last_error());
+        return 1;
+    }
+    auto t1 = std::chrono::steady_clock::now();
+    ds_acoustic_request req = {};
+    req.tokens = c.tokens.data(); req.n_tokens = c.n_tokens;
+    req.languages = c.languages.data();
+    req.durations = c.durations.data();
+    req.f0 = c.f0.data(); req.breathiness = c.br.data(); req.voicing = c.vc.data();
+    req.tension = c.tn.data(); req.gender = c.gender.data(); req.velocity = c.velocity.data();
+    req.spk_embed = c.spk.data();
+    req.n_frames = c.n_frames;
+    req.depth = depth; req.steps = steps; req.seed = seed;
+    req.noise = noise.empty() ? nullptr : noise.data();
+    double total = 0, best = 1e30;
+    ds_acoustic_result res = {};
+    for (int i = 0; i < iters; i++) {
+        ds_acoustic_result_free(&res);
+        auto r0 = std::chrono::steady_clock::now();
+        if (ds_run_acoustic(eng, &req, &res) != 0) {
+            std::printf("acoustic failed: %s\n", ds_last_error());
+            ds_engine_destroy(eng);
+            return 1;
+        }
+        auto r1 = std::chrono::steady_clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(r1 - r0).count();
+        total += ms; best = ms < best ? ms : best;
+    }
+    const double init_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    std::printf("init %.1f ms, acoustic %.1f ms (avg %.1f, best %.1f over %d), frames=%d\n",
+                init_ms, total / iters, total / iters, best, iters, res.n_frames);
+    if (!out_path.empty() && res.mel) {
+        std::ofstream of(out_path, std::ios::binary);
+        if (!of) { std::printf("cannot write %s\n", out_path.c_str()); return 1; }
+        of.write((const char*)res.mel, (std::streamsize)res.n_frames * res.n_mel_bins * 4);
+    }
+    ds_acoustic_result_free(&res);
+    ds_engine_destroy(eng);
+    return 0;
+}
 int cmd_bench(const std::string& model_dir, const std::string& in_path, ds_backend backend, int iters) {
     Case c;
     if (!read_case(in_path, &c)) { std::printf("failed to read case: %s\n", in_path.c_str()); return 1; }
@@ -164,10 +250,13 @@ ds_backend parse_backend(const std::string& s) {
 int main(int argc, char** argv) {
     if (argc < 2) { usage(); return 1; }
     const std::string cmd = argv[1];
-    std::string model_dir, input, out;
+    std::string model_dir, input, out, noise_path;
     ds_backend backend = DS_BACKEND_AUTO;
     int threads = 0;
-    int iters = 5;
+    int iters = 1;
+    int steps = 0;
+    float depth = 0.0f;
+    uint32_t seed = 0;
     bool verbose = false;
     for (int i = 2; i < argc; i++) {
         const std::string a = argv[i];
@@ -178,13 +267,21 @@ int main(int argc, char** argv) {
         else if (a == "--backend") backend = parse_backend(next());
         else if (a == "--threads") threads = std::atoi(next().c_str());
         else if (a == "--iters") iters = std::atoi(next().c_str());
+        else if (a == "--steps") steps = std::atoi(next().c_str());
+        else if (a == "--depth") depth = (float)std::atof(next().c_str());
+        else if (a == "--seed") seed = (uint32_t)std::strtoul(next().c_str(), nullptr, 10);
+        else if (a == "--noise") noise_path = next();
         else if (a == "--verbose") verbose = true;
         else { std::printf("unknown arg: %s\n", a.c_str()); usage(); return 1; }
     }
     if (model_dir.empty()) { usage(); return 1; }
     if (cmd == "inspect") return cmd_inspect(model_dir);
     if (cmd == "duration") return cmd_duration(model_dir, input, out, backend, threads, verbose);
+    if (cmd == "acoustic") return cmd_acoustic(model_dir, input, out, noise_path, backend, threads, depth, steps, seed, iters);
     if (cmd == "bench") return cmd_bench(model_dir, input, backend, iters);
     usage();
     return 1;
 }
+
+
+

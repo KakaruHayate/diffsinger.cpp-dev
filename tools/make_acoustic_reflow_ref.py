@@ -2,7 +2,8 @@
 sys.path.insert(0, r'J:\diffsinger.cpp-dev\tools')
 from make_lynxnet2_case import RefLynxNet2, load_sd
 CASE = sys.argv[1]
-T = 120
+raw = open(os.path.join(CASE, 'in.bin'), 'rb').read()
+T = int(np.frombuffer(raw[4:8], dtype=np.int32)[0])
 cond = np.fromfile(os.path.join(CASE, 'ref_condition.bin'), dtype=np.float32).reshape(T, 384).T  # [384,T]
 aux = np.fromfile(os.path.join(CASE, 'ref_aux.bin'), dtype=np.float32).reshape(T, 128).T     # [128,T]
 rng = np.random.default_rng(123)
@@ -25,4 +26,5 @@ with torch.no_grad():
 mel = x * k + b
 np.ascontiguousarray(mel.T).tofile(os.path.join(CASE, 'ref_mel.bin'))
 print('[acoustic ref] ref_mel', tuple(mel.shape), 'range', float(mel.min()), float(mel.max()))
+
 

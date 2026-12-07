@@ -1,4 +1,4 @@
-// DiffSinger ggml engine - public C ABI (v0.1, M1 duration stage)
+﻿// DiffSinger ggml engine - public C ABI (v0.1, M1 duration stage)
 #pragma once
 
 #include <stdint.h>
@@ -40,9 +40,36 @@ typedef struct {
     int32_t  n_tokens;
 } ds_duration_result;
 
+typedef struct {
+    const int32_t* tokens;       // [n_tokens]
+    int32_t        n_tokens;
+    const int32_t* languages;    // [n_tokens] (nullable)
+    const int32_t* durations;    // [n_tokens] frames per phoneme
+    const float*   f0;           // [n_frames] Hz
+    const float*   breathiness;  // [n_frames]
+    const float*   voicing;      // [n_frames]
+    const float*   tension;      // [n_frames]
+    const float*   gender;       // [n_frames] -1..1
+    const float*   velocity;     // [n_frames] time stretch factor
+    const float*   spk_embed;    // [n_frames * 384] row-major per frame (nullable -> zeros)
+    int32_t        n_frames;
+    float          depth;        // reflow depth (0 = config default)
+    int32_t        steps;        // 0 = config default
+    const float*   noise;        // [n_frames * n_mel_bins] row-major (nullable -> seeded)
+    uint32_t       seed;         // used when noise == NULL
+} ds_acoustic_request;
+
+typedef struct {
+    float*  mel;                 // [n_frames * n_mel_bins] row-major
+    int32_t n_frames;
+    int32_t n_mel_bins;
+} ds_acoustic_result;
+
 int  ds_engine_create(const char* model_dir, const ds_options* opts, ds_engine** out);
 void ds_engine_destroy(ds_engine* engine);
 int  ds_run_duration(ds_engine* engine, const ds_duration_request* req, ds_duration_result* out);
+int  ds_run_acoustic(ds_engine* engine, const ds_acoustic_request* req, ds_acoustic_result* out);
+void ds_acoustic_result_free(ds_acoustic_result* out);
 void ds_duration_result_free(ds_duration_result* out);
 const char* ds_last_error(void);
 const char* ds_version(void);
@@ -50,3 +77,4 @@ const char* ds_version(void);
 #ifdef __cplusplus
 }
 #endif
+
