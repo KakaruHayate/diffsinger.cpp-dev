@@ -307,3 +307,10 @@ test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 瀵�
   SoftSignGLU（ggml 无对应融合 op）；mix_ln/adaLN 本 checkpoint `use_mix_ln: false`，未启用。
 - 发现 CPU vocoder 提速路径：gsv.cpp patch 的 CPU-only `ggml_conv_direct_1d(_fused)` +
   `ggml_add_leaky_relu`（无 im2col）可用于替换 vocoder 卷积，下一步实现。
+### 第 21 轮：gsv fused-conv / flash-attn / mix-ln 调查
+- 确认 gsv.cpp 的 Vulkan HiFiGAN 使用 `ggml_conv_direct_1d_fused`（CONV_DIRECT_1D 有 Vulkan kernel，
+  融合 bias/leaky/residual、无 im2col）+ subpixel 上采样；我们实测切换后对拍一致但无速度收益，已回退。
+- flash-attn：fork 支持 `ggml_flash_attn_ext`（含 Vulkan），但当前 encoder 规模小，切过去需布局拷贝，
+  预计收益为负，暂不实现。
+- mix-ln/adaLN：参考的 1225_lianyu.onnx 是纯 acoustic 图、无 mix/ada 节点；本 checkpoint use_mix_ln=false，
+  需换启用 mix_ln 的模型/ONNX 才能对拍实现。

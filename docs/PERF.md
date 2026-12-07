@@ -19,6 +19,37 @@ dwconv 单算子 im2col（F16 im2col 精度导致对拍失败）、帧数对齐�
 - vocoder **548 ms**（快档，init ~900 ms）/ 689 ms（严格 f32 档）
 - **e2e = 1247 + 548 ≈ 1795 ms**（≤2.0 s）；cache-dit 档 **886 + 548 ≈ 1434 ms**
 
+## 第 21 轮：gsv.cpp 的 Vulkan HiFiGAN / flash-attn / mix-ln 参考调查
+
+### gsv.cpp 的 Vulkan vocoder 实现
+- 使用 **`ggml_conv_direct_1d_fused`**（`GGML_OP_CONV_DIRECT_1D`）：无 im2col 缓冲，kernel 内完成
+  bias + 输出 leaky + 可选输入 leaky（`in_slope`）+ 可选 residual 加（`res`）。该 op 在本 fork 里
+  **CPU 与 Vulkan 都有实现**（Vulkan 有 e64/e32/e16/w64/w128 五套 tile pipeline，见
+  `ggml-vulkan.cpp` 的 `conv_direct_1d_f32_*`）；不是“只 CPU”。
+- ConvTranspose1d 被替换为 **sub-pixel 上采样**：在低采样率网格上做一次 direct conv（M taps）+
+  phase interleave（reshape/permute），从而也能享受融合 epilogue。
+- resblock 里每个 `(convs1.k, convs2.k)` 对只发 **2 个 op**（conv1: 输入 leaky + bias + 输出 leaky；
+  conv2: bias + 残差加），而我们的实现是 leaky/conv/leaky/conv/add 共 5 个 op。
+- 实测对照（我们的 vocoder，20 s mel）：把全部 conv 换成融合 direct conv 后
+  **波形对拍 bit 级一致**，但 Vulkan **571.9 ms**（im2col 快档 548.9 ms）、CPU **14.0 s**（im2col 12.76 s）
+  → 在本机没有收益，已回退。推测差异主要来自 gsv 的 subpixel 上采样与全链路 epilogue 融合，
+  以及两家 shape/驱动调优不同；若 CPU vocoder 成为硬需求，可按 gsv 结构重写（含 subpixel）。
+
+### flash-attn
+- 本 fork 有 `ggml_flash_attn_ext` 且 Vulkan 支持（`GGML_OP_FLASH_ATTN_EXT` 有 Vulkan dispatch）。
+- 可用，但要满足 q/k/v `[Dh, T, H, N]` 连续 + mask 为 F16（`[T_k, T_q]`）。我们的 fs2 encoder 现在是
+  每个 head 手写 attention（QKV 已单 matmul，2 heads，T≈96，4 层），若切 flash-attn 需要 3 次
+  permute+cont 拷贝和 mask 展开，收益预计为负；建议等 encoder 序列变长/变热后再做。
+
+### mix-ln 下采样 + adaLN
+- 参考的 `F:\OpenUTAU\Singers\yousaV1.56b\1225_lianyu.onnx` 是**纯 acoustic ONNX**
+  （inputs: tokens/durations/f0/breathiness/voicing/tension/gender/velocity(+spk)，output: mel，689 nodes），
+  图中**没有 mix/ada 命名的节点**，无法作为 mix_ln/adaLN 的结构参考。
+- 本 checkpoint（1115_acoustic）`use_mix_ln: false`，不包含该分支；上游实现见
+  `modules/commons/common_layers.py::Mixed_LayerNorm`（spk-conditioned LN）与
+  `acoustic_encoder.py::uniform_attention_pooling`（mel→phoneme 的 spk 下采样）。
+  要落地需要一份启用 mix_ln 的模型/ONNX 做对拍。
+
 ## 算子融合（第 20 轮）
 
 已落地（全部对拍 PASS：acoustic mel 8.77e-5、duration/pitch/variance/engine ABI 全绿）：

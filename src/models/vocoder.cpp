@@ -30,8 +30,6 @@ ggml_tensor* conv1d(GraphCtx& c, const std::string& name, ggml_tensor* x, int pa
     // im2col buffer even for F32 kernels). DS_VOCODER_IM2COL=f16 switches to the stock
     // (faster, ~1e-3 error) conv path for fast-preview benchmarks.
     static const char* im2col_mode = getenv("DS_VOCODER_IM2COL");
-    // f16 im2col is ~6e-5 off the strict f32 path but much faster on Vulkan; DS_VOCODER_IM2COL=f32
-    // forces the red-line reference path on any backend.
     const bool fast_conv = im2col_mode ? (std::strcmp(im2col_mode, "f32") != 0) : g_fast_conv;
     ggml_tensor* y;
     if (fast_conv) {
@@ -47,6 +45,7 @@ ggml_tensor* conv1d(GraphCtx& c, const std::string& name, ggml_tensor* x, int pa
     ggml_tensor* b = ggml_reshape_2d(c.ctx, B, 1, B->ne[0]);
     return ggml_add(c.ctx, y, b);
 }
+
 
 ggml_tensor* conv_transpose1d(GraphCtx& c, const std::string& name, ggml_tensor* x, int stride,
                               int pad, std::string* err) {
