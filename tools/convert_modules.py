@@ -157,7 +157,7 @@ def conv_duration(out, sd, cfg, dtype):
 
 
 def is_dwconv_key(rest):
-    return rest.endswith(".net.2.weight")
+    return rest.endswith(".net.2.weight") or rest.endswith(".dwconv.weight")
 
 
 def conv_variance(out, sd, cfg, dtype):
@@ -213,7 +213,8 @@ def conv_acoustic(out, sd, cfg, dtype):
             r = rest[len("diffusion."):]
             ac.add(rest, t, split_dwconv=is_dwconv_key(r))
         elif rest.startswith("aux_decoder."):
-            ac.add(rest, t)
+            r = rest[len("aux_decoder."):]
+            ac.add(rest, t, split_dwconv=is_dwconv_key(r))
         elif rest.startswith("fs2."):
             r = rest[len("fs2."):]
             if r.startswith("dur_predictor.") or r == "midi_embed.weight":
@@ -251,6 +252,13 @@ def write_config(out, cfg, kind):
             "use_mix_ln": bool(cfg.get("use_mix_ln", False)),
             "mix_ln_layer": cfg.get("mix_ln_layer", []),
             "use_stretch_embed": bool(cfg.get("use_stretch_embed", False)),
+            "use_variance_scaling": bool(cfg.get("use_variance_scaling", False)),
+            "f0_embed_type": cfg.get("f0_embed_type", "continuous"),
+            "variance_embed_list": [v for v, on in (
+                ("energy", cfg.get("use_energy_embed", False)),
+                ("breathiness", cfg.get("use_breathiness_embed", False)),
+                ("voicing", cfg.get("use_voicing_embed", False)),
+                ("tension", cfg.get("use_tension_embed", False))) if on],
             "use_key_shift_embed": bool(cfg.get("use_key_shift_embed", False)),
             "use_speed_embed": bool(cfg.get("use_speed_embed", False)),
             "use_conditioner_cache": bool(cfg.get("use_conditioner_cache", True)),
@@ -276,7 +284,15 @@ def write_config(out, cfg, kind):
         "variance": {"total_repeat_bins": cfg.get("variances_prediction_args", {}).get("total_repeat_bins", 72),
                      "features": ["breathiness", "voicing", "tension"]},
         "acoustic": {"steps_default": 20, "t_start": cfg.get("T_start", 0.4),
+                     "time_scale_factor": cfg.get("time_scale_factor", 1000),
+                     "diffusion_type": cfg.get("diffusion_type", "ddpm"),
                      "max_depth": cfg.get("max_depth", 0.6),
+                     "augmentation": {
+                         "shift_range": cfg.get("augmentation_args", {}).get(
+                             "random_pitch_shifting", {}).get("range", [-5.0, 5.0]),
+                         "speed_range": cfg.get("augmentation_args", {}).get(
+                             "random_time_stretching", {}).get("range", [0.5, 2.0])},
+                     "aux": {"channels": 512, "layers": 6, "kernel": 7},
                      "spec_min": cfg.get("spec_min"), "spec_max": cfg.get("spec_max"),
                      "cache_dit": {"enable": False, "fn": 8, "threshold": 0.02, "warmup": 8}},
         "variance_steps_default": 10,
@@ -298,5 +314,9 @@ def write_config(out, cfg, kind):
 
 if __name__ == "__main__":
     main()
+
+
+
+
 
 

@@ -22,15 +22,9 @@ bool Config::load(const std::string& path, std::string* err) {
         if (err) *err = std::string("config parse error: ") + e.what();
         return false;
     }
-    auto geti = [&](const json& o, const char* k, int def) {
-        return o.contains(k) ? o[k].get<int>() : def;
-    };
-    auto getf = [&](const json& o, const char* k, float def) {
-        return o.contains(k) ? o[k].get<float>() : def;
-    };
-    auto getb = [&](const json& o, const char* k, bool def) {
-        return o.contains(k) ? o[k].get<bool>() : def;
-    };
+    auto geti = [&](const json& o, const char* k, int def) { return o.contains(k) ? o[k].get<int>() : def; };
+    auto getf = [&](const json& o, const char* k, float def) { return o.contains(k) ? o[k].get<float>() : def; };
+    auto getb = [&](const json& o, const char* k, bool def) { return o.contains(k) ? o[k].get<bool>() : def; };
 
     if (j.contains("arch")) {
         const auto& a = j["arch"];
@@ -48,21 +42,62 @@ bool Config::load(const std::string& path, std::string* err) {
         }
     }
     if (j.contains("flags")) {
-        use_lang_id = getb(j["flags"], "use_lang_id", use_lang_id);
+        const auto& fl = j["flags"];
+        use_lang_id          = getb(fl, "use_lang_id", use_lang_id);
+        use_stretch_embed    = getb(fl, "use_stretch_embed", use_stretch_embed);
+        use_variance_scaling = getb(fl, "use_variance_scaling", use_variance_scaling);
+        if (fl.contains("f0_embed_type")) f0_embed_type = fl["f0_embed_type"].get<std::string>();
+        if (fl.contains("variance_embed_list")) {
+            variance_embed_list = fl["variance_embed_list"].get<std::vector<std::string>>();
+        }
     }
     if (j.contains("duration")) {
         const auto& d = j["duration"];
-        dur_type        = d.value("type", dur_type);
-        dur_hidden      = geti(d, "hidden_size", dur_hidden);
-        dur_blocks      = geti(d, "blocks", dur_blocks);
-        dur_heads       = geti(d, "heads", dur_heads);
-        dur_radius      = geti(d, "radius", dur_radius);
-        dur_ffn_mult    = geti(d, "ffn_mult", dur_ffn_mult);
+        dur_type          = d.value("type", dur_type);
+        dur_hidden        = geti(d, "hidden_size", dur_hidden);
+        dur_blocks        = geti(d, "blocks", dur_blocks);
+        dur_heads         = geti(d, "heads", dur_heads);
+        dur_radius        = geti(d, "radius", dur_radius);
+        dur_ffn_mult      = geti(d, "ffn_mult", dur_ffn_mult);
         dur_use_pos_embed = getb(d, "use_pos_embed", dur_use_pos_embed);
-        dur_pos_max     = geti(d, "pos_max", dur_radius);
     }
-    log_info("config: hidden=%d layers=%d heads=%d rope_theta=%.1f dur=%d blocks %d heads radius=%d",
-             hidden_size, enc_layers, num_heads, rope_theta, dur_hidden, dur_blocks, dur_heads, dur_radius);
+    if (j.contains("acoustic")) {
+        const auto& a = j["acoustic"];
+        t_start           = getf(a, "t_start", t_start);
+        time_scale_factor = getf(a, "time_scale_factor", time_scale_factor);
+        acoustic_steps    = geti(a, "steps_default", acoustic_steps);
+        if (a.contains("spec_min") && !a["spec_min"].is_null()) {
+            const auto& sm = a["spec_min"];
+            if (sm.is_array() && !sm.empty()) spec_min = sm[0].get<float>();
+            else if (sm.is_number()) spec_min = sm.get<float>();
+        }
+        if (a.contains("spec_max") && !a["spec_max"].is_null()) {
+            const auto& sm = a["spec_max"];
+            if (sm.is_array() && !sm.empty()) spec_max = sm[0].get<float>();
+            else if (sm.is_number()) spec_max = sm.get<float>();
+        }
+        if (a.contains("aux")) {
+            aux_channels = geti(a["aux"], "channels", aux_channels);
+            aux_layers   = geti(a["aux"], "layers", aux_layers);
+            aux_kernel   = geti(a["aux"], "kernel", aux_kernel);
+        }
+        if (a.contains("augmentation")) {
+            const auto& aug = a["augmentation"];
+            if (aug.contains("shift_range")) {
+                shift_min = aug["shift_range"][0].get<float>();
+                shift_max = aug["shift_range"][1].get<float>();
+            }
+            if (aug.contains("speed_range")) {
+                speed_min = aug["speed_range"][0].get<float>();
+                speed_max = aug["speed_range"][1].get<float>();
+            }
+        }
+    }
+    if (j.contains("mel")) {
+        mel_bins = geti(j["mel"], "num_mel_bins", mel_bins);
+    }
+    log_info("config: hidden=%d layers=%d heads=%d dur=%d/%d acoustic aux=%d/%d mel=%d",
+             hidden_size, enc_layers, num_heads, dur_blocks, dur_heads, aux_channels, aux_layers, mel_bins);
     return true;
 }
 
