@@ -10,13 +10,17 @@
 // Reads emb.f32 (384 x T, channel-major), applies ggml_norm + affine, writes ln_out.f32 and
 // prints a few numbers for comparison with numpy.
 int main(int argc, char** argv) {
-    const char* path = argc > 1 ? argv[1] : "emb.f32";
+    const char* path = argc > 1 ? argv[1] : nullptr;
     const int C = 384, T = 60;
     std::vector<float> data((size_t)C * T);
-    FILE* f = std::fopen(path, "rb");
-    if (!f) { std::printf("open failed\n"); return 1; }
-    std::fread(data.data(), sizeof(float), data.size(), f);
-    std::fclose(f);
+    if (path) {
+        FILE* f = std::fopen(path, "rb");
+        if (!f) { std::printf("open failed\n"); return 1; }
+        std::fread(data.data(), sizeof(float), data.size(), f);
+        std::fclose(f);
+    } else {
+        for (size_t i = 0; i < data.size(); i++) data[i] = (float)((i * 37) % 101) * 0.01f;
+    }
     std::vector<float> gamma(C, 1.0f), beta(C, 0.0f);
     // read gamma/beta if provided
     if (argc > 3) {
