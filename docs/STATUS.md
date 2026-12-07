@@ -203,3 +203,10 @@ test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 瀵�
 - ONNX acoustic 图 profiling：104 个 CPUEP 节点（Loop/控制流）+ 6366 DML 节点；DML 断崖（386→600 帧
   0.25→1.87 s）与 shape/分区敏感性相关，需 DML 调试日志定位；保留 CPU EP 对照口径。新增
   `tools/profile_onnx_dml.py`。
+
+### M4 第 8 轮：Vulkan 精度开关实验
+- 新增 `DS_VK_F32_MM`（strict F32 matmul 诊断开关）；组合实验：acoustic mel 0.0425 → 0.0204（strict）→
+  **0.0109**（`GGML_VK_DISABLE_F16=1`，性能不降：120 帧/20 步 best 137–140 ms）；variance 0.148 对两个
+  开关均不敏感（激活/预处理算子精度问题），pitch 0.0089 → 0.0061（strict）。
+- LynxNet2 中间量 dump：误差在 x_cond/x_inproj 即出现（0.05–0.08）并随 block 累积，确认是 Vulkan
+  算子精度而非采样逻辑；CPU 路径仍与参考一致。

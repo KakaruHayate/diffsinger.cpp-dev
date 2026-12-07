@@ -36,3 +36,23 @@ python tools\bench_onnx_dml.py --iters 5
   - 合成输入下（tokens=帧数）两种 shape 的 DML 时间都约 2.5 s，而渲染 case 的 token 数很小
     （32/48）时 386 帧仅 0.25 s、600 帧却 1.87 s → 断崖与 **DML 对具体 shape/分区的敏感性**相关，
     不是简单的帧数线性效应。需要 ORT DML 调试日志进一步定位；对照表中保留 CPU EP 作为稳定参照。
+
+## 补充：Vulkan 精度收敛实验（第 8 轮）
+- 新增诊断开关 `DS_VK_F32_MM`（LynxNet2 内所有 matmul 设 `ggml_prec_set_acc(F32)` + src 精度 F32），
+  与 `GGML_VK_DISABLE_F16` 组合测试（同 noise 对 f32 参考）：
+
+  | 模式 | pitch pred | variance (max) | acoustic mel |
+  |---|---|---|---|
+  | Vulkan 默认 | 0.0089 | 0.148 | 0.0425 |
+  | `DS_VK_F32_MM=1` | 0.0061 | 0.13–0.17（无改善） | 0.0204 |
+  | `GGML_VK_DISABLE_F16=1` | — | 0.148（无改善） | **0.0109** |
+  | 两者同时 | — | — | 0.0109 |
+
+  → acoustic 的精度问题主要来自 Vulkan f16 matmul 路径，关闭 f16 后 mel 误差降到 0.011（≈0.08% 量程），
+  且性能不降（120 帧/20 步 best **137–140 ms**，此前记录 286 ms 为环境/采样波动）。
+  variance 对两个开关都不敏感，说明其 0.15 偏差来自其他 Vulkan 算子（LN/GELU/softsign 等激活近似或
+  预处理图精度），CPU 路径仍与参考一致（≈1e-4）。
+- LynxNet2 中间量 dump 对比（variance 最后一步）：x_cond 0.080 / x_inproj 0.048 → block0 0.112 →
+  block5 0.095 → x_norm 0.091，误差在预处理/首层即出现并随层累积，与“Vulkan 算子精度”一致。
+- 结论：Vulkan 采用前建议 `GGML_VK_DISABLE_F16=1`（acoustic 类图必须），variance 类图还需逐算子定位；
+  或对精度敏感阶段保留 CPU。

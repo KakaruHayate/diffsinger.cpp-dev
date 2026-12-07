@@ -1,4 +1,4 @@
-#include "models/lynxnet2.h"
+﻿#include "models/lynxnet2.h"
 
 #include <cmath>
 #include <cstdio>
@@ -19,11 +19,22 @@ ggml_tensor* req(ModuleFile* mod, const std::string& name, std::string* err) {
     return t;
 }
 
+void maybe_f32(ggml_tensor* y) {
+    // Optional strict-F32 matmul path (DS_VK_F32_MM): useful to isolate Vulkan f16
+    // downcasting/accumulation from other precision sources. No effect on CPU output.
+    static const bool on = getenv("DS_VK_F32_MM") != nullptr;
+    if (!on) return;
+    ggml_prec_set_acc(y, GGML_PREC_F32);
+    ggml_prec_set_src(y, GGML_PREC_F32, 0);
+    ggml_prec_set_src(y, GGML_PREC_F32, 1);
+}
+
 ggml_tensor* linear(ggml_context* ctx, ModuleFile* mod, const std::string& w,
                     const std::string& b, ggml_tensor* x, std::string* err) {
     ggml_tensor* W = req(mod, w, err);
     if (!W) return nullptr;
     ggml_tensor* y = ggml_mul_mat(ctx, W, x);
+    maybe_f32(y);
     if (!b.empty()) {
         ggml_tensor* B = req(mod, b, err);
         if (!B) return nullptr;
@@ -162,8 +173,10 @@ bool LynxNet2::build(int T, std::string* err) {
         if (cfg_.conditioner_cache) {
             ggml_tensor* W2 = ggml_reshape_2d(ctx, W, cfg_.hidden, C);
             cp = ggml_mul_mat(ctx, W2, t_cond_);
+            maybe_f32(cp);
         } else {
             cp = ggml_mul_mat(ctx, W, t_cond_);
+            maybe_f32(cp);
         }
         cp = ggml_add(ctx, cp, B);
         x = ggml_add(ctx, x, cp);
@@ -277,3 +290,4 @@ bool LynxNet2::run(const std::vector<float>& spec, const std::vector<float>& con
 }
 
 } // namespace ds
+
