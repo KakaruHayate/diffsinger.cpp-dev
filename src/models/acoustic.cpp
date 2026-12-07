@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <atomic>
+#include <thread>
 
 #include "common/log.h"
 #include "ggml-alloc.h"
@@ -89,41 +91,104 @@ void compute_stretch(const std::vector<int32_t>& tokens, const std::vector<int32
     }
 }
 
+// PyTorch GRU (single layer, unidirectional), input [C,T] channel-major.
+// The recurrent loop is inherently sequential; parallelise across output channels with a
+// spin barrier (the acoustic condition network spends most of its host time here).
 std::vector<float> host_gru(const std::vector<float>& wih, const std::vector<float>& whh,
                             const std::vector<float>& bih, const std::vector<float>& bhh,
                             const std::vector<float>& x, int C, int T) {
-    std::vector<float> out((size_t)C * T, 0.0f), h(C, 0.0f), gi((size_t)3 * C, 0.0f), gh((size_t)3 * C, 0.0f);
+    std::vector<float> out((size_t)C * T, 0.0f), h((size_t)C, 0.0f);
+    if (T <= 0 || C <= 0) return out;
     auto sig = [](float v) { return 1.0f / (1.0f + std::exp(-v)); };
-    for (int t = 0; t < T; t++) {
-        for (int g = 0; g < 3; g++) {
+
+    int nthreads = (int)std::thread::hardware_concurrency();
+    if (nthreads <= 0) nthreads = 4;
+    nthreads = std::max(1, std::min(nthreads, 8));
+    nthreads = std::min(nthreads, C);
+    if (nthreads <= 1) {
+        for (int t = 0; t < T; t++) {
+            const float* xt = &x[(size_t)t * C];
             for (int o = 0; o < C; o++) {
-                const float* w = &wih[(size_t)(g * C + o) * C];
-                float s = bih[g * C + o];
-                for (int i = 0; i < C; i++) s += w[i] * x[(size_t)t * C + i];
-                gi[g * C + o] = s;
+                float gir = bih[o], giz = bih[C + o], gin = bih[2 * C + o];
+                float ghr = bhh[o], ghz = bhh[C + o], ghn = bhh[2 * C + o];
+                const float* wir = &wih[(size_t)o * C];
+                const float* wiz = &wih[(size_t)(C + o) * C];
+                const float* win = &wih[(size_t)(2 * C + o) * C];
+                const float* whr = &whh[(size_t)o * C];
+                const float* whz = &whh[(size_t)(C + o) * C];
+                const float* whn = &whh[(size_t)(2 * C + o) * C];
+                for (int i = 0; i < C; i++) {
+                    gir += wir[i] * xt[i];
+                    giz += wiz[i] * xt[i];
+                    gin += win[i] * xt[i];
+                    ghr += whr[i] * h[i];
+                    ghz += whz[i] * h[i];
+                    ghn += whn[i] * h[i];
+                }
+                const float r = sig(gir + ghr);
+                const float z = sig(giz + ghz);
+                const float n = std::tanh(gin + r * ghn);
+                h[o] = (1.0f - z) * n + z * h[o];
+                out[(size_t)t * C + o] = h[o];
             }
         }
-        for (int g = 0; g < 3; g++) {
-            for (int o = 0; o < C; o++) {
-                const float* w = &whh[(size_t)(g * C + o) * C];
-                float s = bhh[g * C + o];
-                for (int i = 0; i < C; i++) s += w[i] * h[i];
-                gh[g * C + o] = s;
-            }
-        }
-        std::vector<float> r(C), z(C), n(C);
-        for (int o = 0; o < C; o++) {
-            r[o] = sig(gi[o] + gh[o]);
-            z[o] = sig(gi[C + o] + gh[C + o]);
-        }
-        for (int o = 0; o < C; o++) {
-            n[o] = std::tanh(gi[2 * C + o] + r[o] * gh[2 * C + o]);
-        }
-        for (int o = 0; o < C; o++) {
-            h[o] = (1.0f - z[o]) * n[o] + z[o] * h[o];
-            out[(size_t)t * C + o] = h[o];
-        }
+        return out;
     }
+
+    std::atomic<int> arrived{0};
+    std::atomic<int> generation{0};
+    auto barrier = [&]() {
+        const int g = generation.load(std::memory_order_acquire);
+        if (arrived.fetch_add(1, std::memory_order_acq_rel) == nthreads - 1) {
+            arrived.store(0, std::memory_order_relaxed);
+            generation.fetch_add(1, std::memory_order_release);
+        } else {
+            while (generation.load(std::memory_order_acquire) == g) std::this_thread::yield();
+        }
+    };
+    auto worker = [&](int tid) {
+        const int o0 = C * tid / nthreads;
+        const int o1 = C * (tid + 1) / nthreads;
+        const int ns = o1 - o0;
+        std::vector<float> gr(ns), gz(ns), gn(ns);
+        for (int t = 0; t < T; t++) {
+            const float* xt = &x[(size_t)t * C];
+            for (int k = 0; k < ns; k++) {
+                const int o = o0 + k;
+                float gir = bih[o], giz = bih[C + o], gin = bih[2 * C + o];
+                float ghr = bhh[o], ghz = bhh[C + o], ghn = bhh[2 * C + o];
+                const float* wir = &wih[(size_t)o * C];
+                const float* wiz = &wih[(size_t)(C + o) * C];
+                const float* win = &wih[(size_t)(2 * C + o) * C];
+                const float* whr = &whh[(size_t)o * C];
+                const float* whz = &whh[(size_t)(C + o) * C];
+                const float* whn = &whh[(size_t)(2 * C + o) * C];
+                for (int i = 0; i < C; i++) {
+                    gir += wir[i] * xt[i];
+                    giz += wiz[i] * xt[i];
+                    gin += win[i] * xt[i];
+                    ghr += whr[i] * h[i];
+                    ghz += whz[i] * h[i];
+                    ghn += whn[i] * h[i];
+                }
+                gr[k] = sig(gir + ghr);
+                gz[k] = sig(giz + ghz);
+                gn[k] = std::tanh(gin + gr[k] * ghn);
+            }
+            barrier();
+            for (int k = 0; k < ns; k++) {
+                const int o = o0 + k;
+                h[o] = (1.0f - gz[k]) * gn[k] + gz[k] * h[o];
+                out[(size_t)t * C + o] = h[o];
+            }
+            barrier();
+        }
+    };
+    std::vector<std::thread> pool;
+    pool.reserve(nthreads - 1);
+    for (int tid = 1; tid < nthreads; tid++) pool.emplace_back(worker, tid);
+    worker(0);
+    for (auto& th : pool) th.join();
     return out;
 }
 

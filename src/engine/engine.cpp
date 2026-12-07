@@ -1,6 +1,7 @@
 ﻿#include "engine/engine.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
@@ -101,11 +102,20 @@ bool Engine::run_acoustic(const AcousticInputs& in, float depth, int steps, cons
     if (!has_acoustic_) { if (err) *err = "acoustic module not loaded"; return false; }
     if (depth <= 0.0f) depth = std::min(1.0f - cfg_.t_start, 0.6f);
     if (steps <= 0) steps = cfg_.acoustic_steps;
+    const bool timing = getenv("DS_TIMING") != nullptr;
+    auto t_c0 = std::chrono::steady_clock::now();
     std::vector<float> condition;
     int T = 0;
     if (!acoustic_.run_condition(in, &condition, &T, err)) return false;
+    auto t_c1 = std::chrono::steady_clock::now();
     std::vector<float> aux;
     if (!acoustic_.run_aux(condition, T, &aux, err)) return false;
+    auto t_a1 = std::chrono::steady_clock::now();
+    if (timing) {
+        std::printf("[timing] condition %.1f ms, aux %.1f ms (T=%d)\n",
+                    std::chrono::duration<double, std::milli>(t_c1 - t_c0).count(),
+                    std::chrono::duration<double, std::milli>(t_a1 - t_c1).count(), T);
+    }
     const int M = cfg_.mel_bins;
     std::vector<float> nz((size_t)M * T, 0.0f);
     if (noise) {

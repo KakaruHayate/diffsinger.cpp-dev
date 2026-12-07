@@ -132,3 +132,19 @@ test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 瀵�
   3. 算法加速：cache-dit（默认关、需重扫阈值/步数）、减少有效步数而不损质量；
   4. CPU 路径：多线程扩展性、f32 matmul 调用开销、与 ggml 线程池 numactl/pinning 试验；
   5. 补 M3 vocoder 后做真正的 20 s e2e 验收（当前 target 只能在 acoustic 单阶段上评估）。
+
+### M4 第 3 轮：定位并修复 acoustic condition 瓶颈（host GRU）
+- 用 `DS_TIMING=1` 拆分 acoustic 内部耗时（600 帧）：condition **812–927 ms**、aux 27–54 ms、
+  diffusion 每步 ~19 ms（Vulkan）——condition 里的 **host GRU（stretch_embed_rnn）** 是主瓶颈。
+- 修复：`host_gru` 改为**多线程（最多 8 线程，spin barrier，按输出通道切分、双 barrier 保证 h 读写安全）**，
+  单线程路径保留（nthreads<=1）。数值不变。
+- 效果（acoustic，600 帧 / 20 步）：
+  | 后端 | 优化前 | 优化后 |
+  |---|---|---|
+  | Vulkan best | 1113 ms | **434 ms** |
+  | CPU 8t best | 11489 ms | **10560 ms** |
+  condition 部分 Vulkan warm 114 ms / CPU 191 ms；aux Vulkan 17 ms / CPU 251 ms。
+- 回归：`test_acoustic`（mel 8.44e-05）、`test_engine_abi` 均 PASS；VK vs CPU mel 差 0.041（Vulkan 数值精度，未变）。
+- 现状与 M4 目标：VK acoustic 600 帧已从 1.11 s 降到 0.43 s；按 1722 帧外推 acoustic ≈1.5 s（仍含
+  diffusion 每步 FP32 shader 成本），CPU ≈30 s（目标 18 s）。剩余重点：CPU diffusion 计算效率（每步 ~540 ms）、
+  Vulkan matmul 精度/性能（f16 激活或 F32 accumulate 策略）、cache-dit、以及 M3 声码器后才可做真正 20 s e2e 验收。
