@@ -33,3 +33,4 @@ __pycache__/
 *.f32
 
 tools/prof/
+/artifacts/

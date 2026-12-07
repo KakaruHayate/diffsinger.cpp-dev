@@ -93,3 +93,23 @@ fn 上限时强制重算 velocity（`DS_CACHE_DIT="fn[,warmup]"` + `DS_CACHE_DIT
 → **thr=0.08 在满足 CPU ≤18 s 的同时，偏差比固定 fn=2 更小**（0.225 vs 0.32 max）；
   Vulkan 侧 thr=0.10 偏差与 CPU 一致（0.35/0.043），时间约 0.9–1.0 s，仍在 cache-dit ≤1.2 s 内。
   默认仍为全步（cache-dit 默认关），需要 CPU 速度档时建议 thr=0.08。
+
+## 补充：vocoder（PC-NSF-HiFiGAN）参考基线（第 11 轮）
+- 从参考权重包导出 ONNX（`tools/export_vocoder_onnx.py`，注意 torch 2.6 必须 `dynamo=False` 的
+  TorchScript 导出，否则 ORT/DML 运行时报空异常）：
+  `pc_nsf_hifigan 44.1k hop512 128bin`，输入 mel[1,T,128] + f0[1,T]，输出 waveform[1, N]。
+- 1722 帧（20 s 音频，mel 来自本引擎 VK 渲染）实测：
+
+  | 后端 | 时间 |
+  |---|---|
+  | ONNX DML | **273 ms** |
+  | ONNX CPU EP | 4811 ms |
+
+- 含 vocoder 的 ONNX 参考 e2e（本机本版本 ORT）：
+  DML ≈ 4671 + 273 = **4.94 s**（其中 mel 管线受 DML 断崖影响偏大）；
+  CPU EP ≈ 12466 + 4811 = **17.28 s**。
+- 对本引擎的预算含义（vocoder 尚未实现，M3）：
+  - Vulkan：mel 管线 1329 ms（或 cache-dit 913 ms）+ vocoder 若 ≤500 ms → **≈1.4–1.8 s**，可达 ≤2.0 s 目标；
+  - CPU：全步 mel 23.7 s + 4.8 s ≈ 28.5 s（超），自适应 cache-dit 17.76 s + 4.8 s ≈ 22.6 s（仍超），
+    需要 vocoder 更快或进一步压缩 mel 阶段。
+- 工具：`tools/export_vocoder_onnx.py`、`tools/bench_vocoder_onnx.py`（产物在 `artifacts/vocoder/`，不入库）。

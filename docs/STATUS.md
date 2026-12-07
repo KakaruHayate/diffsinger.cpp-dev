@@ -226,3 +226,10 @@ test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 瀵�
   （优于固定 fn=2 的 0.32/0.044）；thr=0.10 为 13.84 s（偏差 0.346）。Vulkan thr=0.10 e2e ≈0.9–1.0 s。
 - M4 指标现状：Vulkan 全步 1329 ms ✓、Vulkan cache-dit ≤1.2 s ✓、CPU 全步 23.7 s ✗ / 自适应缓存档 17.76 s ✓；
   精度口径定稿；剩含 vocoder 的最终 e2e（M3）。
+
+### M4 第 11 轮：vocoder 参考基线（M3 起步）
+- 导出 PC-NSF-HiFiGAN ONNX（TorchScript 导出，`dynamo=False`；`tools/export_vocoder_onnx.py`）并
+  实测 20 s mel：DML **273 ms**、CPU EP 4811 ms；含 vocoder 的 ONNX 参考 e2e：DML ≈4.94 s、CPU ≈17.28 s。
+- 对本引擎的预算：Vulkan mel 1329/913 ms + vocoder 若 ≤500 ms → ≈1.4–1.8 s（可达 M4 目标）；
+  CPU 侧仍需 vocoder 更快或进一步压缩 mel 阶段（当前 17.76 s 缓存档 + 4.8 s ≈ 22.6 s）。
+- 下一步（M3）：`tools/convert_vocoder.py` + ggml PC-NSF-HiFiGAN 实现与逐层对拍。
