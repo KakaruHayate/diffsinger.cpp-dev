@@ -12,6 +12,28 @@
 
 namespace ds {
 
+namespace {
+void gen_normal_noise(size_t n, uint32_t seed, std::vector<float>* out) {
+    out->assign(n, 0.0f);
+    uint64_t s0 = 0x9E3779B97F4A7C15ull ^ (uint64_t)seed;
+    uint64_t s1 = 0xBF58476D1CE4E5B9ull ^ ((uint64_t)seed << 1);
+    auto next = [&]() {
+        uint64_t x = s0, y = s1;
+        s0 = y;
+        x ^= x << 23;
+        s1 = x ^ y ^ (x >> 17) ^ (y >> 26);
+        return s1 + y;
+    };
+    for (size_t i = 0; i < n; i += 2) {
+        const double u1 = ((next() >> 11) + 0.5) / 9007199254740992.0;
+        const double u2 = ((next() >> 11) + 0.5) / 9007199254740992.0;
+        const double r = std::sqrt(-2.0 * std::log(u1));
+        (*out)[i] = (float)(r * std::cos(6.283185307179586 * u2));
+        if (i + 1 < n) (*out)[i + 1] = (float)(r * std::sin(6.283185307179586 * u2));
+    }
+}
+} // namespace
+
 bool Engine::create(const std::string& model_dir, const ds_options& opts, std::string* err) {
     backend_kind_ = (opts.backend == DS_BACKEND_CPU) ? "cpu" : "auto";
     n_threads_    = opts.n_threads > 0 ? opts.n_threads : 16;
@@ -39,6 +61,32 @@ bool Engine::create(const std::string& model_dir, const ds_options& opts, std::s
             has_acoustic_ = true;
         }
     }
+    {
+        FILE* f = std::fopen((model_dir + "/linguistic.var.gguf").c_str(), "rb");
+        if (f) {
+            std::fclose(f);
+            if (!vling_.load(model_dir, backend_.get(), cfg_, err)) return false;
+            has_vling_ = true;
+        }
+    }
+    {
+        FILE* f = std::fopen((model_dir + "/pitch.gguf").c_str(), "rb");
+        if (f) {
+            std::fclose(f);
+            if (!has_vling_) { if (err) *err = "pitch.gguf requires linguistic.var.gguf"; return false; }
+            if (!pitch_.load(model_dir, backend_.get(), cfg_, err)) return false;
+            has_pitch_ = true;
+        }
+    }
+    {
+        FILE* f = std::fopen((model_dir + "/variance.gguf").c_str(), "rb");
+        if (f) {
+            std::fclose(f);
+            if (!has_vling_) { if (err) *err = "variance.gguf requires linguistic.var.gguf"; return false; }
+            if (!variance_.load(model_dir, backend_.get(), cfg_, err)) return false;
+            has_variance_ = true;
+        }
+    }
     model_dir_ = model_dir;
     return true;
 }
@@ -63,23 +111,7 @@ bool Engine::run_acoustic(const AcousticInputs& in, float depth, int steps, cons
     if (noise) {
         std::memcpy(nz.data(), noise, nz.size() * sizeof(float));
     } else {
-        // xorshift128+ + Box-Muller deterministic noise
-        uint64_t s0 = 0x9E3779B97F4A7C15ull ^ (uint64_t)seed;
-        uint64_t s1 = 0xBF58476D1CE4E5B9ull ^ ((uint64_t)seed << 1);
-        auto next = [&]() {
-            uint64_t x = s0, y = s1;
-            s0 = y;
-            x ^= x << 23;
-            s1 = x ^ y ^ (x >> 17) ^ (y >> 26);
-            return s1 + y;
-        };
-        for (size_t i = 0; i < nz.size(); i += 2) {
-            const double u1 = ((next() >> 11) + 0.5) / 9007199254740992.0;
-            const double u2 = ((next() >> 11) + 0.5) / 9007199254740992.0;
-            const double r = std::sqrt(-2.0 * std::log(u1));
-            nz[i] = (float)(r * std::cos(6.283185307179586 * u2));
-            if (i + 1 < nz.size()) nz[i + 1] = (float)(r * std::sin(6.283185307179586 * u2));
-        }
+        gen_normal_noise(nz.size(), seed, &nz);
     }
     std::vector<float> out_mel;
     if (!acoustic_.run_reflow(condition, aux, nz, depth, steps, T, &out_mel, err)) return false;
@@ -87,6 +119,50 @@ bool Engine::run_acoustic(const AcousticInputs& in, float depth, int steps, cons
     *mel = std::move(out_mel);
     *n_frames = T;
     return true;
+}
+
+bool Engine::run_pitch(const PitchInputs& in, const float* noise, uint32_t seed,
+                       PitchOutputs* out, std::string* err) {
+    if (!has_pitch_) { if (err) *err = "pitch module not loaded"; return false; }
+    const int T = (int)in.pitch.size();
+    const int Tph = (int)in.tokens.size();
+    std::vector<float> enc;
+    int n_enc = 0;
+    if (!vling_.run(in.tokens, in.languages, in.ph_dur, &enc, &n_enc, err)) return false;
+    PitchInputs local = in;
+    local.enc_out = std::move(enc);
+    const size_t n_noise = (size_t)cfg_.pitch_repeat_bins * T;
+    if (noise) {
+        local.noise.assign(noise, noise + n_noise);
+    } else {
+        gen_normal_noise(n_noise, seed, &local.noise);
+    }
+    (void)Tph;
+    return pitch_.run(local, out, err);
+}
+
+bool Engine::run_variance(const VarianceInputs& in, const float* noise, uint32_t seed,
+                          VarianceOutputs* out, std::string* err) {
+    if (!has_variance_) { if (err) *err = "variance module not loaded"; return false; }
+    const int F = (int)cfg_.variance_prediction_list.size();
+    if ((int)in.values.size() != F * (int)in.pitch.size() ||
+        (int)in.retake.size() != in.values.size()) {
+        if (err) *err = "variance values/retake size mismatch";
+        return false;
+    }
+    const int T = (int)in.pitch.size();
+    std::vector<float> enc;
+    int n_enc = 0;
+    if (!vling_.run(in.tokens, in.languages, in.ph_dur, &enc, &n_enc, err)) return false;
+    VarianceInputs local = in;
+    local.enc_out = std::move(enc);
+    const size_t n_noise = (size_t)F * cfg_.variance_repeat_bins * T;
+    if (noise) {
+        local.noise.assign(noise, noise + n_noise);
+    } else {
+        gen_normal_noise(n_noise, seed, &local.noise);
+    }
+    return variance_.run(local, out, err);
 }
 
 } // namespace ds
@@ -203,6 +279,88 @@ void ds_acoustic_result_free(ds_acoustic_result* out) {
     out->mel = nullptr;
     out->n_frames = 0;
     out->n_mel_bins = 0;
+}
+
+int ds_run_pitch(ds_engine* engine, const ds_pitch_request* req, ds_pitch_result* out) {
+    if (!engine || !req || !out || !req->tokens || req->n_tokens <= 0 || !req->ph_dur ||
+        !req->note_midi || !req->note_dur || !req->pitch || req->n_frames <= 0) return 1;
+    ds::PitchInputs in;
+    const int Tph = req->n_tokens, T = req->n_frames, N = req->n_notes;
+    in.tokens.assign(req->tokens, req->tokens + Tph);
+    if (req->languages) in.languages.assign(req->languages, req->languages + Tph);
+    in.ph_dur.assign(req->ph_dur, req->ph_dur + Tph);
+    if (N > 0) {
+        in.note_midi.assign(req->note_midi, req->note_midi + N);
+        if (req->note_dur) in.note_dur.assign(req->note_dur, req->note_dur + N);
+        if (req->note_rest) in.note_rest.assign(req->note_rest, req->note_rest + N);
+        else in.note_rest.assign(N, 0);
+    }
+    in.pitch.assign(req->pitch, req->pitch + T);
+    if (req->expr) in.expr.assign(req->expr, req->expr + T); else in.expr.assign(T, 1.0f);
+    if (req->retake) in.retake.assign(req->retake, req->retake + T); else in.retake.assign(T, 1);
+    if (req->spk) in.spk.assign(req->spk, req->spk + 384);
+    ds::PitchOutputs o;
+    std::string err;
+    if (!engine->impl.run_pitch(in, req->noise, req->seed, &o, &err)) {
+        ds::set_last_error(err);
+        return 1;
+    }
+    out->n_frames = o.n_frames;
+    out->pitch_pred = (float*)std::malloc((size_t)o.n_frames * sizeof(float));
+    out->base_pitch = (float*)std::malloc((size_t)o.n_frames * sizeof(float));
+    if (!out->pitch_pred || !out->base_pitch) {
+        std::free(out->pitch_pred); std::free(out->base_pitch);
+        out->pitch_pred = out->base_pitch = nullptr;
+        ds::set_last_error("out of memory");
+        return 1;
+    }
+    std::memcpy(out->pitch_pred, o.pitch_pred.data(), (size_t)o.n_frames * sizeof(float));
+    std::memcpy(out->base_pitch, o.base_pitch.data(), (size_t)o.n_frames * sizeof(float));
+    return 0;
+}
+
+void ds_pitch_result_free(ds_pitch_result* out) {
+    if (!out) return;
+    std::free(out->pitch_pred);
+    std::free(out->base_pitch);
+    out->pitch_pred = out->base_pitch = nullptr;
+    out->n_frames = 0;
+}
+
+int ds_run_variance(ds_engine* engine, const ds_variance_request* req, ds_variance_result* out) {
+    if (!engine || !req || !out || !req->tokens || req->n_tokens <= 0 || !req->ph_dur ||
+        !req->pitch || req->n_frames <= 0) return 1;
+    ds::VarianceInputs in;
+    const int Tph = req->n_tokens, T = req->n_frames, F = req->n_features;
+    in.tokens.assign(req->tokens, req->tokens + Tph);
+    if (req->languages) in.languages.assign(req->languages, req->languages + Tph);
+    in.ph_dur.assign(req->ph_dur, req->ph_dur + Tph);
+    in.pitch.assign(req->pitch, req->pitch + T);
+    in.values.assign((size_t)F * T, 0.0f);
+    in.retake.assign((size_t)F * T, 1);
+    if (req->values) std::memcpy(in.values.data(), req->values, in.values.size() * sizeof(float));
+    if (req->retake) std::memcpy(in.retake.data(), req->retake, in.retake.size() * sizeof(int32_t));
+    if (req->spk) in.spk.assign(req->spk, req->spk + 384);
+    ds::VarianceOutputs o;
+    std::string err;
+    if (!engine->impl.run_variance(in, req->noise, req->seed, &o, &err)) {
+        ds::set_last_error(err);
+        return 1;
+    }
+    out->n_frames = o.n_frames;
+    out->n_features = F;
+    out->values = (float*)std::malloc((size_t)F * o.n_frames * sizeof(float));
+    if (!out->values) { ds::set_last_error("out of memory"); return 1; }
+    std::memcpy(out->values, o.pred.data(), (size_t)F * o.n_frames * sizeof(float));
+    return 0;
+}
+
+void ds_variance_result_free(ds_variance_result* out) {
+    if (!out) return;
+    std::free(out->values);
+    out->values = nullptr;
+    out->n_features = 0;
+    out->n_frames = 0;
 }
 
 void ds_duration_result_free(ds_duration_result* out) {

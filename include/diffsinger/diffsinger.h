@@ -1,4 +1,4 @@
-﻿// DiffSinger ggml engine - public C ABI (v0.1, M1 duration stage)
+// DiffSinger ggml engine - public C ABI (v0.1, M1 duration stage)
 #pragma once
 
 #include <stdint.h>
@@ -70,6 +70,57 @@ void ds_engine_destroy(ds_engine* engine);
 int  ds_run_duration(ds_engine* engine, const ds_duration_request* req, ds_duration_result* out);
 int  ds_run_acoustic(ds_engine* engine, const ds_acoustic_request* req, ds_acoustic_result* out);
 void ds_acoustic_result_free(ds_acoustic_result* out);
+
+typedef struct {
+    const int32_t* tokens;      // [n_tokens]
+    int32_t        n_tokens;
+    const int32_t* languages;   // [n_tokens] (nullable)
+    const int32_t* ph_dur;      // [n_tokens] frames per phoneme
+    const float*   note_midi;   // [n_notes] MIDI, negative = padding
+    int32_t        n_notes;
+    const int32_t* note_rest;   // [n_notes] 0/1
+    const int32_t* note_dur;    // [n_notes] frames per note
+    const float*   pitch;       // [n_frames] previous take (MIDI)
+    const float*   expr;        // [n_frames] 0..1 (nullable -> 1)
+    const int32_t* retake;      // [n_frames] 0/1, 1 = regenerate
+    const float*   spk;         // [384] speaker embedding (nullable -> zeros)
+    int32_t        n_frames;
+    const float*   noise;       // [repeat_bins * n_frames] channel-major (nullable -> seeded)
+    uint32_t       seed;
+} ds_pitch_request;
+
+typedef struct {
+    float*  pitch_pred;   // [n_frames] absolute MIDI
+    float*  base_pitch;   // [n_frames] note-derived smoothed curve (nullable output)
+    int32_t n_frames;
+} ds_pitch_result;
+
+typedef struct {
+    const int32_t* tokens;      // [n_tokens]
+    int32_t        n_tokens;
+    const int32_t* languages;   // [n_tokens] (nullable)
+    const int32_t* ph_dur;      // [n_tokens]
+    const float*   pitch;       // [n_frames] MIDI
+    const float*   values;      // [n_features * n_frames] channel-major (nullable -> zeros)
+    const int32_t* retake;      // [n_features * n_frames] 0/1, 1 = regenerate
+    int32_t        n_features;  // must match the model (3 for MODEL1116)
+    const float*   spk;         // [384] (nullable -> zeros)
+    int32_t        n_frames;
+    const float*   noise;       // [n_features*repeat_bins*n_frames] (nullable -> seeded)
+    uint32_t       seed;
+} ds_variance_request;
+
+typedef struct {
+    float*  values;      // [n_features * n_frames] channel-major
+    int32_t n_features;
+    int32_t n_frames;
+} ds_variance_result;
+
+int  ds_run_pitch(ds_engine* engine, const ds_pitch_request* req, ds_pitch_result* out);
+void ds_pitch_result_free(ds_pitch_result* out);
+int  ds_run_variance(ds_engine* engine, const ds_variance_request* req, ds_variance_result* out);
+void ds_variance_result_free(ds_variance_result* out);
+
 void ds_duration_result_free(ds_duration_result* out);
 const char* ds_last_error(void);
 const char* ds_version(void);

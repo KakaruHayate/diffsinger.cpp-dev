@@ -69,3 +69,22 @@ test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 瀵�
   torch 参考（`tools/ref_pitch_inpaint.py`）验证。
 - **variance**：`retake=True` 帧把该特征 embedding 置零后重算；`False` 帧输出直接保留输入值
   （ONNX 图内不做输出混合，混合由消费端/引擎完成）。
+
+### 引擎 / C ABI / CLI 集成（pitch & variance）
+- `Engine` 现在按 model 目录内容加载模块：`linguistic.dur.gguf`（duration）、`linguistic.var.gguf`
+  （variance linguistic，pitch/variance 共用）、`pitch.gguf`、`variance.gguf`、`acoustic.gguf`；
+  pitch/variance 自动先跑 variance linguistic encoder。
+- 新增 C ABI：
+  - `ds_run_pitch()` / `ds_pitch_result_free()`：输出 `pitch_pred[T]`、`base_pitch[T]`；
+  - `ds_run_variance()` / `ds_variance_result_free()`：输出 `values[F*T]`（通道优先，retake=True 预测、
+    False 保留输入值）；两者都支持显式 `noise` 或 `seed` 确定性噪声（xorshift128++Box-Muller）。
+- CLI：`diffsinger-cli pitch --model <dir> --input <pitch_case.bin> --out <pred.bin> [--seed S] [--iters N]`
+  与 `diffsinger-cli variance ... --out <values.bin>`；输入为 `tools/make_*_case.py` 生成的 case
+  （含 noise），输出与测试同一张量布局。
+- 验证：
+  - `tests/test_engine_abi.cpp`：ABI 外部 noise 与参考一致（pitch 1.3e-04、variance retake ≤8.4e-05、
+    keep 帧误差 0），seed 噪声同 seed 两次调用逐字节一致；
+  - CLI 输出与参考一致（pitch 1.30e-04 / variance 全 retake 与混合均 PASS）；
+  - 回归：duration / acoustic / pitch×3 / variance×2 / engine ABI 全 PASS。
+- 性能（CPU 8 线程，140 帧）：pitch ≈ 0.70 s（20 步 512ch）、variance ≈ 0.49 s（20 步 384ch×3 特征），
+  后续 M4 与 acoustic 一起做每步 graph/gallocr 复用优化。

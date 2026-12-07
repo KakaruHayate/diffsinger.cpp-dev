@@ -1,4 +1,4 @@
-﻿// diffsinger-cli: inspect / duration / bench (M1)
+// diffsinger-cli: inspect / duration / bench (M1)
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -70,6 +70,8 @@ void usage() {
         "diffsinger-cli (M1)\n"
         "  inspect --model <dir> [--threads N]\n"
         "  duration --model <dir> --input <case.bin> --out <out.bin> [--backend cpu|vulkan] [--threads N] [--verbose]\n"
+        "  pitch    --model <dir> --input <pitch_case.bin> --out <pred.bin> [--backend cpu|vulkan] [--seed S] [--iters N]\n"
+        "  variance --model <dir> --input <variance_case.bin> --out <values.bin> [--backend cpu|vulkan] [--seed S] [--iters N]\n"
         "  bench    --model <dir> --input <case.bin> [--backend cpu|vulkan] [--iters N]\n");
 }
 
@@ -138,6 +140,161 @@ int cmd_duration(const std::string& model_dir, const std::string& in_path, const
         }
     }
     ds_duration_result_free(&res);
+    ds_engine_destroy(eng);
+    return 0;
+}
+
+
+struct PitchCase {
+    int32_t n_tokens = 0, n_frames = 0, n_notes = 0;
+    std::vector<int32_t> tokens, languages, ph_dur, note_rest, note_dur, retake;
+    std::vector<float> note_midi, pitch, expr, spk, noise;
+};
+
+bool read_pitch_case(const std::string& path, PitchCase* c) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+    auto rd = [&](void* p, size_t n) { return (bool)f.read((char*)p, (std::streamsize)n); };
+    if (!rd(&c->n_tokens, 4) || !rd(&c->n_frames, 4) || !rd(&c->n_notes, 4)) return false;
+    const int Tph = c->n_tokens, T = c->n_frames, N = c->n_notes;
+    c->tokens.resize(Tph); c->languages.resize(Tph); c->ph_dur.resize(Tph);
+    if (!rd(c->tokens.data(), Tph * 4) || !rd(c->languages.data(), Tph * 4) ||
+        !rd(c->ph_dur.data(), Tph * 4)) return false;
+    c->note_midi.resize(N); c->note_rest.resize(N); c->note_dur.resize(N);
+    if (!rd(c->note_midi.data(), (size_t)N * 4) ||
+        !rd(c->note_rest.data(), (size_t)N * 4) ||
+        !rd(c->note_dur.data(), (size_t)N * 4)) return false;
+    c->pitch.resize(T); c->expr.resize(T); c->retake.resize(T);
+    if (!rd(c->pitch.data(), (size_t)T * 4) || !rd(c->expr.data(), (size_t)T * 4) ||
+        !rd(c->retake.data(), (size_t)T * 4)) return false;
+    c->spk.resize((size_t)T * 384);
+    if (!rd(c->spk.data(), c->spk.size() * 4)) return false;
+    c->noise.resize((size_t)T * 64);
+    return rd(c->noise.data(), c->noise.size() * 4);
+}
+
+struct VarianceCase {
+    int32_t n_tokens = 0, n_frames = 0, n_features = 3;
+    std::vector<int32_t> tokens, languages, ph_dur, retake;
+    std::vector<float> pitch, values, spk, noise;
+};
+
+bool read_variance_case(const std::string& path, VarianceCase* c) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+    auto rd = [&](void* p, size_t n) { return (bool)f.read((char*)p, (std::streamsize)n); };
+    if (!rd(&c->n_tokens, 4) || !rd(&c->n_frames, 4)) return false;
+    const int Tph = c->n_tokens, T = c->n_frames, F = c->n_features, R = 24;
+    c->tokens.resize(Tph); c->languages.resize(Tph); c->ph_dur.resize(Tph);
+    if (!rd(c->tokens.data(), Tph * 4) || !rd(c->languages.data(), Tph * 4) ||
+        !rd(c->ph_dur.data(), Tph * 4)) return false;
+    c->pitch.resize(T);
+    if (!rd(c->pitch.data(), (size_t)T * 4)) return false;
+    c->values.resize((size_t)F * T); c->retake.resize((size_t)F * T);
+    if (!rd(c->values.data(), c->values.size() * 4)) return false;
+    if (!rd(c->retake.data(), c->retake.size() * 4)) return false;
+    c->spk.resize((size_t)T * 384);
+    if (!rd(c->spk.data(), c->spk.size() * 4)) return false;
+    c->noise.resize((size_t)F * R * T);
+    return rd(c->noise.data(), c->noise.size() * 4);
+}
+
+int cmd_pitch(const std::string& model_dir, const std::string& in_path, const std::string& out_path,
+              ds_backend backend, int threads, uint32_t seed, int iters) {
+    PitchCase c;
+    if (!read_pitch_case(in_path, &c)) { std::printf("failed to read pitch case: %s\n", in_path.c_str()); return 1; }
+    ds_options opts = {};
+    opts.backend = backend; opts.n_threads = threads;
+    ds_engine* eng = nullptr;
+    auto t0 = std::chrono::steady_clock::now();
+    if (ds_engine_create(model_dir.c_str(), &opts, &eng) != 0) {
+        std::printf("engine init failed: %s\n", ds_last_error());
+        return 1;
+    }
+    auto t1 = std::chrono::steady_clock::now();
+    ds_pitch_request req = {};
+    req.tokens = c.tokens.data(); req.n_tokens = c.n_tokens;
+    req.languages = c.languages.data(); req.ph_dur = c.ph_dur.data();
+    req.note_midi = c.note_midi.data(); req.n_notes = c.n_notes;
+    req.note_rest = c.note_rest.data(); req.note_dur = c.note_dur.data();
+    req.pitch = c.pitch.data(); req.expr = c.expr.data();
+    req.retake = c.retake.data();
+    req.spk = nullptr;
+    req.n_frames = c.n_frames;
+    req.noise = c.noise.empty() ? nullptr : c.noise.data();
+    req.seed = seed;
+    ds_pitch_result res = {};
+    double best = 1e30, total = 0;
+    for (int i = 0; i < iters; i++) {
+        ds_pitch_result_free(&res);
+        auto r0 = std::chrono::steady_clock::now();
+        if (ds_run_pitch(eng, &req, &res) != 0) {
+            std::printf("pitch failed: %s\n", ds_last_error());
+            ds_engine_destroy(eng);
+            return 1;
+        }
+        auto r1 = std::chrono::steady_clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(r1 - r0).count();
+        total += ms; best = ms < best ? ms : best;
+    }
+    const double init_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    std::printf("init %.1f ms, pitch %.1f ms (avg %.1f, best %.1f over %d), frames=%d\n",
+                init_ms, total / iters, total / iters, best, iters, res.n_frames);
+    if (!out_path.empty() && res.pitch_pred) {
+        std::ofstream of(out_path, std::ios::binary);
+        if (!of) { std::printf("cannot write %s\n", out_path.c_str()); return 1; }
+        of.write((const char*)res.pitch_pred, (std::streamsize)res.n_frames * 4);
+    }
+    ds_pitch_result_free(&res);
+    ds_engine_destroy(eng);
+    return 0;
+}
+
+int cmd_variance(const std::string& model_dir, const std::string& in_path, const std::string& out_path,
+                 ds_backend backend, int threads, uint32_t seed, int iters) {
+    VarianceCase c;
+    if (!read_variance_case(in_path, &c)) { std::printf("failed to read variance case: %s\n", in_path.c_str()); return 1; }
+    ds_options opts = {};
+    opts.backend = backend; opts.n_threads = threads;
+    ds_engine* eng = nullptr;
+    auto t0 = std::chrono::steady_clock::now();
+    if (ds_engine_create(model_dir.c_str(), &opts, &eng) != 0) {
+        std::printf("engine init failed: %s\n", ds_last_error());
+        return 1;
+    }
+    auto t1 = std::chrono::steady_clock::now();
+    ds_variance_request req = {};
+    req.tokens = c.tokens.data(); req.n_tokens = c.n_tokens;
+    req.languages = c.languages.data(); req.ph_dur = c.ph_dur.data();
+    req.pitch = c.pitch.data();
+    req.values = c.values.data(); req.retake = c.retake.data();
+    req.n_features = c.n_features;
+    req.n_frames = c.n_frames;
+    req.noise = c.noise.empty() ? nullptr : c.noise.data();
+    req.seed = seed;
+    ds_variance_result res = {};
+    double best = 1e30, total = 0;
+    for (int i = 0; i < iters; i++) {
+        ds_variance_result_free(&res);
+        auto r0 = std::chrono::steady_clock::now();
+        if (ds_run_variance(eng, &req, &res) != 0) {
+            std::printf("variance failed: %s\n", ds_last_error());
+            ds_engine_destroy(eng);
+            return 1;
+        }
+        auto r1 = std::chrono::steady_clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(r1 - r0).count();
+        total += ms; best = ms < best ? ms : best;
+    }
+    const double init_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    std::printf("init %.1f ms, variance %.1f ms (avg %.1f, best %.1f over %d), frames=%d features=%d\n",
+                init_ms, total / iters, total / iters, best, iters, res.n_frames, res.n_features);
+    if (!out_path.empty() && res.values) {
+        std::ofstream of(out_path, std::ios::binary);
+        if (!of) { std::printf("cannot write %s\n", out_path.c_str()); return 1; }
+        of.write((const char*)res.values, (std::streamsize)res.n_features * res.n_frames * 4);
+    }
+    ds_variance_result_free(&res);
     ds_engine_destroy(eng);
     return 0;
 }
@@ -278,6 +435,8 @@ int main(int argc, char** argv) {
     if (cmd == "inspect") return cmd_inspect(model_dir);
     if (cmd == "duration") return cmd_duration(model_dir, input, out, backend, threads, verbose);
     if (cmd == "acoustic") return cmd_acoustic(model_dir, input, out, noise_path, backend, threads, depth, steps, seed, iters);
+    if (cmd == "pitch") return cmd_pitch(model_dir, input, out, backend, threads, seed, iters);
+    if (cmd == "variance") return cmd_variance(model_dir, input, out, backend, threads, seed, iters);
     if (cmd == "bench") return cmd_bench(model_dir, input, backend, iters);
     usage();
     return 1;
