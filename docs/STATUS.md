@@ -55,18 +55,45 @@
 | variance | variance.gguf | 81 | 23.7 MB |
 | acoustic | acoustic.gguf | 205 | 276.8 MB |
 
+### S5 基础块: LYNXNet2 去噪骨干 (完成)
+- `src/models/lynxnet2.*`: 按 `modules/backbones/lynxnet2.py` 实现，参数化（in_dims/n_feats/
+  num_channels/num_layers/kernel/expansion/hidden/glu/conditioner_cache），供 pitch、variance、
+  acoustic 三处 diffusion 复用。
+  - depthwise conv1d k=31：转换期把 `[K,1,C]` 核拆成 31 个 `[C]` tap（避免依赖
+    `ggml_conv_2d_dw` 的 im2col 布局），图上用「零填充 + 平移视图 + 逐 tap 广播乘加」实现；
+    **不要忘记 conv bias**（首次对拍失败即此）。
+  - 其它：`SinusoidalPosEmb`(host 计算) + 2 层 MLP(GELU)、conditioner cache 的 Conv1d k1
+    （`[1,H,C]` reshape 成 `[H,C]` 后 `mul_mat`）、SoftSignGLU/SwiGLU、LN(eps=1e-5)、
+    final norm + output_projection。
+- 对拍（纯 torch 参考，直接从 ckpt 权重构建，见 `tools/make_lynxnet2_case.py`）：
+
+| 配置 | 张量 | max_abs_diff | 结果 |
+|---|---|---|---|
+| acoustic `diffusion.velocity_fn` | 128→1024ch, 6 层, T=40 | **4.27e-05** | PASS |
+| variance pitch `pitch_predictor.velocity_fn` | 64→512ch, 6 层, T=40 | **8.58e-06** | PASS |
+| variance `variance_predictor.velocity_fn` | 3×24→384ch, 6 层, T=40 | **5.25e-06** | PASS |
+
+复现：
+```
+python tools/make_lynxnet2_case.py --kind acoustic --prefix diffusion.velocity_fn \
+    --in-dims 128 --channels 1024 --out testdata/lynx2_acoustic
+build/Release/test_lynxnet2.exe --gguf models/acoustic_ref/acoustic.gguf --prefix diffusion.velocity_fn \
+    --in-dims 128 --channels 1024 --input testdata/lynx2_acoustic/in.bin --ref testdata/lynx2_acoustic/ref.bin
+```
+
 ## 未完成 / 下一步
 
-1. **M1 剩余**: variance 阶段 (S7) —— 需要 melody encoder(dwconv k3)、pitch reflow 10 步、
-   variance reflow 10 步、LynxNet2 块 + dwconv k31 图实现；语料为 `1115_variance` +
-   ONNX artifacts `1115_variance`。
+1. **M1 剩余**: variance 阶段 (S7) —— pitch 预处理（melody encoder(dwconv k3 编码器)、base_pitch
+   smooth、delta_pitch_embed、retake、mel2ph gather）+ DDIM 5 步 `p_sample_ddim` 循环（timesteps=1000,
+   k_step=1000, speedup=200）+ pitch postprocess；再 variance 预处理/3 特征 DDIM/后处理。
+   对拍对象 `1115_variance.pitch.onnx` / `1115_variance.variance.onnx`（ONNX 里是 `Loop` 节点，
+   `steps` 为动态输入，可用我们的步数循环等价替换）。
 2. **M2**: acoustic 阶段 —— fs2(phoneme 模式 + stretch embed/GRU + pitch/variance/key_shift/speed
-   embedding)、ConvNeXt aux decoder、20 步 reflow + conditioner cache + LynxNet2；对照
-   `1115_acoustic` ONNX（acoustic 693 ms / e2e 1.32 s @RTX2070 DML 基线）。
-3. **精度切换**: 将 f32 验证路径切到默认 `f16w` 权重（非 vocoder），重新跑 duration/variance/acoustic 容差。
-4. Vulkan 后端逐算子验证：`conv_2d_dw`（k31）、GRU（H=384 时 Vulkan 限制 H≤128，需回退 CPU 或拆图）、
-   `mul_mat` 非连续输入、pipeline cache 复用。
-5. cache-dit（默认关闭，参数需重扫）与 conditioner cache 复用。
+   embedding)、ConvNeXt aux decoder、20 步 reflow（timesteps=1000, k_step=300，shallow diffusion
+   T_start=0.4）+ conditioner cache + LYNXNet2(1024ch，已就绪)；对照 `1115_acoustic.onnx`。
+3. **精度切换**: f32 验证路径 → 默认 `f16w` 权重，重跑 duration/variance/acoustic 容差。
+4. Vulkan 后端验证：`mul_mat` 非连续输入（GLU/attention 视图）、dwconv 广播乘加、pipeline cache。
+5. cache-dit（默认关闭，参数需重扫）与 conditioner cache 复用、GRU Vulkan 回退策略。
 6. M3 vocoder（mini-NSF, subpixel M=3, f32 红线）、M4 性能、M5 API/OpenUtau。
 
 ## 关键结论（来自调研，已在实现中验证）

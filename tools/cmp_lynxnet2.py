@@ -1,0 +1,51 @@
+﻿import numpy as np, torch, torch.nn.functional as F, os, sys
+sys.path.insert(0, r'J:\diffsinger.cpp-dev\tools')
+from make_lynxnet2_case import RefLynxNet2, load_sd  # noqa: E402
+
+CASE = sys.argv[1] if len(sys.argv) > 1 else r'J:\diffsinger.cpp-dev\testdata\lynx2_ac0'
+PREFIX = sys.argv[2] if len(sys.argv) > 2 else 'diffusion.velocity_fn'
+KIND = sys.argv[3] if len(sys.argv) > 3 else 'acoustic'
+IN_DIMS = int(sys.argv[4]) if len(sys.argv) > 4 else 128
+CHANNELS = int(sys.argv[5]) if len(sys.argv) > 5 else 1024
+LAYERS = int(sys.argv[6]) if len(sys.argv) > 6 else 0
+
+raw = open(os.path.join(CASE, 'in.bin'), 'rb').read()
+T = np.frombuffer(raw[:4], dtype=np.int32)[0]
+step = float(np.frombuffer(raw[4:8], dtype=np.float32)[0])
+off = 8
+IN = IN_DIMS
+spec = np.frombuffer(raw[off:off + IN * T * 4], dtype=np.float32).reshape(T, IN).T
+off += IN * T * 4
+cond = np.frombuffer(raw[off:off + 384 * T * 4], dtype=np.float32).reshape(T, 384).T
+print('T', T, 'step', step)
+
+sd = load_sd(KIND)
+m = RefLynxNet2(sd, PREFIX, IN_DIMS, 1, CHANNELS, LAYERS, 31, 384, 'softsign').eval()
+with torch.no_grad():
+    x = m.lin('input_projection', torch.from_numpy(spec.T)[None])  # [1,T,C]
+    cp = F.conv1d(torch.from_numpy(cond)[None], sd[PREFIX + '.conditioner_projection.weight'],
+                  sd[PREFIX + '.conditioner_projection.bias']).transpose(1, 2)
+    x = x + cp
+    C = CHANNELS
+    half = C // 2
+    emb = np.log(10000) / (half - 1)
+    e = step * torch.exp(torch.arange(half, dtype=torch.float32) * -emb)
+    e = torch.cat((e.sin(), e.cos()), dim=-1)[None]
+    s = F.linear(e, sd[PREFIX + '.diffusion_embedding.1.weight'], sd[PREFIX + '.diffusion_embedding.1.bias'])
+    s = F.linear(F.gelu(s), sd[PREFIX + '.diffusion_embedding.3.weight'], sd[PREFIX + '.diffusion_embedding.3.bias'])
+    x = x + s[:, None, :]
+
+STAGES = os.path.join(CASE, 'stages')
+def cmp(name, ref):  # ref [T,C] channel-major as (C,T)
+    p = os.path.join(STAGES, name + '.f32')
+    if not os.path.exists(p):
+        print(name, 'missing'); return
+    got = np.fromfile(p, dtype=np.float32).reshape(T, C).T
+    d = np.abs(got - ref)
+    print(f'{name:10s} max={d.max():.4e} corr={np.corrcoef(got.ravel(), ref.ravel())[0,1]:.6f}')
+
+cmp('x_inproj', m.lin('input_projection', torch.from_numpy(spec.T)[None]).transpose(1, 2)[0].detach().numpy())
+cmp('x_cond', x.transpose(1, 2)[0].detach().numpy() if False else (x - s[:, None, :]).transpose(1, 2)[0].detach().numpy())
+cmp('x_step', x.transpose(1, 2)[0].detach().numpy())
+cmp('x_norm', m.ln('norm', x)[0].transpose(0, 1).detach().numpy())
+

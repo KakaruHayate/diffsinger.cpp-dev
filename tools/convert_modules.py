@@ -66,11 +66,20 @@ class Writer:
         self.n = 0
         self.dtype = dtype
 
-    def add(self, name, tensor, split_conv=False):
+    def add(self, name, tensor, split_conv=False, split_dwconv=False):
         w = tensor.detach().float()
         if split_conv:
             write_conv_taps(self.gw, name, w, self.dtype)
             self.n += w.shape[2]
+            return
+        if split_dwconv:
+            # torch depthwise Conv1d [C, 1, K] -> K per-tap [C] vectors, so the graph can
+            # apply them with a broadcast multiply on shifted views (no im2col needed).
+            assert w.ndim == 3 and w.shape[1] == 1, (name, w.shape)
+            base = name[: -len("weight")]
+            for k in range(w.shape[2]):
+                write_tensor(self.gw, base + f"t{k}", w[:, 0, k].numpy(), self.dtype)
+                self.n += 1
             return
         write_tensor(self.gw, name, w.numpy(), self.dtype)
         self.n += 1
@@ -147,6 +156,10 @@ def conv_duration(out, sd, cfg, dtype):
     print(f"[convert] duration: linguistic {ling.n}, dur {dur.n}")
 
 
+def is_dwconv_key(rest):
+    return rest.endswith(".net.2.weight")
+
+
 def conv_variance(out, sd, cfg, dtype):
     ling = Writer(os.path.join(out, "linguistic.var.gguf"), "linguistic", dtype)
     for key, t in sd.items():
@@ -162,7 +175,8 @@ def conv_variance(out, sd, cfg, dtype):
     pitch = Writer(os.path.join(out, "pitch.gguf"), "pitch", dtype)
     for key, t in sd.items():
         if key.startswith("model.pitch_predictor."):
-            pitch.add(key[len("model."):], t)
+            rest = key[len("model.pitch_predictor."):]
+            pitch.add("pitch_predictor." + rest, t, split_dwconv=is_dwconv_key(rest))
         elif key.startswith("model.melody_encoder."):
             rest = key[len("model.melody_encoder."):]
             if rest.endswith("op.ffn.ffn_1.weight"):
@@ -178,7 +192,8 @@ def conv_variance(out, sd, cfg, dtype):
     var = Writer(os.path.join(out, "variance.gguf"), "variance", dtype)
     for key, t in sd.items():
         if key.startswith("model.variance_predictor."):
-            var.add(key[len("model."):], t)
+            rest = key[len("model.variance_predictor."):]
+            var.add("variance_predictor." + rest, t, split_dwconv=is_dwconv_key(rest))
         elif key.startswith("model.variance_embeds."):
             var.add(key[len("model."):], t)
         elif key in ("model.pitch_embed.weight", "model.pitch_embed.bias", "model.spk_embed.weight"):
@@ -194,8 +209,9 @@ def conv_acoustic(out, sd, cfg, dtype):
             continue
         rest = key[len("model."):]
         if rest.startswith("diffusion."):
-            # LYNXNet2 conv/dwconv/Linear weights are consumed as-is
-            ac.add(rest, t)
+            # LYNXNet2 conv/dwconv/Linear weights: dwconv kernels are split into taps
+            r = rest[len("diffusion."):]
+            ac.add(rest, t, split_dwconv=is_dwconv_key(r))
         elif rest.startswith("aux_decoder."):
             ac.add(rest, t)
         elif rest.startswith("fs2."):
@@ -282,3 +298,5 @@ def write_config(out, cfg, kind):
 
 if __name__ == "__main__":
     main()
+
+
