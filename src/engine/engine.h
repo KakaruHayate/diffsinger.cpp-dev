@@ -15,6 +15,18 @@
 
 namespace ds {
 
+// duration -> variance -> acoustic chain (pitch model is not part of the acoustic path).
+struct RenderInputs {
+    std::vector<int32_t> tokens, languages, word_div, word_dur, ph_midi;
+    std::vector<float>   f0, gender, velocity, spk;
+    int n_frames = 0;              // expected total frames (sum of word_dur)
+    float depth = 0.0f;            // acoustic reflow depth (0 -> config)
+    int steps = 0;                 // acoustic steps (0 -> config)
+    int cache_dit_fn = 0;          // 0/1 = off, >1 = cache-dit with this fn
+    uint32_t seed = 0;
+};
+
+
 class Engine {
 public:
     bool create(const std::string& model_dir, const ds_options& opts, std::string* err);
@@ -25,6 +37,8 @@ public:
                    std::string* err);
     bool run_variance(const VarianceInputs& in, const float* noise, uint32_t seed,
                       VarianceOutputs* out, std::string* err);
+    bool render_mel(const RenderInputs& in, std::vector<float>* mel, int* n_frames,
+                    int* n_mel_bins, std::string* err);
 
 private:
     std::string backend_kind_;

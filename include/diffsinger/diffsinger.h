@@ -121,6 +121,34 @@ void ds_pitch_result_free(ds_pitch_result* out);
 int  ds_run_variance(ds_engine* engine, const ds_variance_request* req, ds_variance_result* out);
 void ds_variance_result_free(ds_variance_result* out);
 
+typedef struct {
+    const int32_t* tokens;      // [n_tokens]
+    int32_t        n_tokens;
+    const int32_t* languages;   // [n_tokens] (nullable)
+    const int32_t* word_div;    // [n_words]
+    int32_t        n_words;
+    const int32_t* word_dur;    // [n_words] frame budget (sum == n_frames)
+    const int32_t* ph_midi;     // [n_tokens]
+    const float*   f0;          // [n_frames] Hz (caller curve)
+    const float*   gender;      // [n_frames] -1..1 (nullable -> 0)
+    const float*   velocity;    // [n_frames] (nullable -> 1)
+    const float*   spk;         // [384] (nullable -> zeros)
+    int32_t        n_frames;    // expected total frames (sum of word_dur)
+    float          depth;       // acoustic reflow depth (0 -> config)
+    int32_t        steps;       // acoustic steps (0 -> config)
+    int32_t        cache_dit_fn;// 0/1 -> off; >1 enables cache-dit with this fn
+    uint32_t       seed;
+} ds_render_request;
+
+typedef struct {
+    float*  mel;          // [n_frames * n_mel_bins] row-major
+    int32_t n_frames;
+    int32_t n_mel_bins;
+} ds_render_result;
+
+int  ds_run_render(ds_engine* engine, const ds_render_request* req, ds_render_result* out);
+void ds_render_result_free(ds_render_result* out);
+
 void ds_duration_result_free(ds_duration_result* out);
 const char* ds_last_error(void);
 const char* ds_version(void);

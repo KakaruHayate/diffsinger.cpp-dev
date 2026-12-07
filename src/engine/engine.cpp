@@ -186,6 +186,115 @@ bool Engine::run_variance(const VarianceInputs& in, const float* noise, uint32_t
     return variance_.run(local, out, err);
 }
 
+bool Engine::render_mel(const RenderInputs& in, std::vector<float>* mel, int* n_frames,
+                        int* n_mel_bins, std::string* err) {
+    if (!has_duration_) { if (err) *err = "render requires duration module"; return false; }
+    if (!has_variance_) { if (err) *err = "render requires variance module"; return false; }
+    if (!has_acoustic_) { if (err) *err = "render requires acoustic module"; return false; }
+    const bool timing = getenv("DS_TIMING") != nullptr;
+    auto now = []() { return std::chrono::steady_clock::now(); };
+
+    // 1) duration -> integer phoneme frames
+    DurationInputs di;
+    di.tokens = in.tokens;
+    di.languages = in.languages;
+    di.word_div = in.word_div;
+    di.word_dur = in.word_dur;
+    di.ph_midi = in.ph_midi;
+    di.spk_embed = in.spk;
+    DurationOutputs dur;
+    auto t0 = now();
+    if (!duration_.run(di, &dur, err)) return false;
+    auto t1 = now();
+    int T = 0;
+    for (int f : dur.ph_dur_frames) T += f;
+    // The duration model decides the realized frame count; when the caller's f0 curve was
+    // sampled for a different budget, resample it linearly onto the realized frames.
+    std::vector<float> f0((size_t)T), gender((size_t)T, 0.0f), velocity((size_t)T, 1.0f);
+    if (T != in.n_frames) {
+        if (timing) std::printf("[render] duration frames %d != requested %d, resampling f0\n",
+                                T, in.n_frames);
+        if (in.f0.empty() || in.n_frames <= 0) { if (err) *err = "f0 required for render"; return false; }
+        for (int t = 0; t < T; t++) {
+            const double src = (double)t * (in.n_frames - 1) / std::max(1, T - 1);
+            const int i0 = (int)src;
+            const int i1 = std::min(in.n_frames - 1, i0 + 1);
+            const float a = (float)(src - i0);
+            f0[t] = in.f0[i0] * (1.0f - a) + in.f0[i1] * a;
+            if (!in.gender.empty()) gender[t] = in.gender[i0] * (1.0f - a) + in.gender[i1] * a;
+            if (!in.velocity.empty()) velocity[t] = in.velocity[i0] * (1.0f - a) + in.velocity[i1] * a;
+        }
+    } else {
+        f0.assign(in.f0.begin(), in.f0.begin() + T);
+        if (!in.gender.empty()) gender.assign(in.gender.begin(), in.gender.begin() + T);
+        if (!in.velocity.empty()) velocity.assign(in.velocity.begin(), in.velocity.begin() + T);
+    }
+
+    // 2) variance: condition on the caller's f0 curve (MIDI), regenerate all features
+    std::vector<float> pitch((size_t)T);
+    for (int t = 0; t < T; t++) pitch[t] = 69.0f + 12.0f * std::log2(std::max(1e-3f, in.f0[t]) / 440.0f);
+    const int F = (int)cfg_.variance_prediction_list.size();
+    VarianceInputs vi;
+    vi.tokens = in.tokens;
+    vi.languages = in.languages;
+    vi.ph_dur = dur.ph_dur_frames;
+    vi.pitch = pitch;
+    vi.values.assign((size_t)F * T, 0.0f);
+    vi.retake.assign((size_t)F * T, 1);
+    vi.spk = in.spk;
+    VarianceOutputs vout;
+    auto t2 = now();
+    if (!run_variance(vi, nullptr, in.seed, &vout, err)) return false;
+    auto t3 = now();
+
+    // 3) acoustic: aux mel + reflow, conditioned on the predicted variance curves
+    AcousticInputs ai;
+    ai.tokens = in.tokens;
+    ai.languages = in.languages;
+    ai.durations = dur.ph_dur_frames;
+    ai.f0 = f0;
+    for (int f = 0; f < F; f++) {
+        const std::string& name = cfg_.variance_prediction_list[f];
+        std::vector<float> curve(vout.pred.begin() + (size_t)f * T,
+                                 vout.pred.begin() + (size_t)(f + 1) * T);
+        if (name == "breathiness") ai.breathiness = curve;
+        else if (name == "voicing") ai.voicing = curve;
+        else if (name == "tension") ai.tension = curve;
+    }
+    if (ai.breathiness.empty()) ai.breathiness.assign(T, 0.0f);
+    if (ai.voicing.empty()) ai.voicing.assign(T, 0.0f);
+    if (ai.tension.empty()) ai.tension.assign(T, 0.0f);
+    if (in.gender.empty()) ai.gender.assign(T, 0.0f);
+    else ai.gender.assign(in.gender.begin(), in.gender.begin() + T);
+    ai.velocity.assign(T, 1.0f);
+    if (!in.velocity.empty()) ai.velocity.assign(in.velocity.begin(), in.velocity.begin() + T);
+    ai.spk_embed.assign((size_t)cfg_.hidden_size * T, 0.0f);
+    if (!in.spk.empty()) {
+        for (int t = 0; t < T; t++)
+            for (int c = 0; c < cfg_.hidden_size; c++)
+                ai.spk_embed[(size_t)c * T + t] = in.spk.size() == 384 ? in.spk[c] : 0.0f;
+    }
+    auto t4 = now();
+    // cache-dit override for the render path
+    if (in.cache_dit_fn > 1) {
+        cfg_.cache_dit_enable = true;
+        cfg_.cache_dit_fn = in.cache_dit_fn;
+        cfg_.cache_dit_warmup = 0;
+    }
+    if (!run_acoustic(ai, in.depth, in.steps, nullptr, in.seed + 1, mel, n_frames, err)) return false;
+    auto t5 = now();
+    if (timing) {
+        std::printf("[render timing] duration %.1f ms, variance %.1f ms, acoustic %.1f ms, "
+                    "total %.1f ms (T=%d)\n",
+                    std::chrono::duration<double, std::milli>(t1 - t0).count(),
+                    std::chrono::duration<double, std::milli>(t3 - t2).count(),
+                    std::chrono::duration<double, std::milli>(t5 - t4).count(),
+                    std::chrono::duration<double, std::milli>(t5 - t0).count(), T);
+    }
+    *n_mel_bins = cfg_.mel_bins;
+    return true;
+}
+
 } // namespace ds
 
 // ---------------------------------------------------------------------------
@@ -384,6 +493,48 @@ void ds_variance_result_free(ds_variance_result* out) {
     out->n_frames = 0;
 }
 
+int ds_run_render(ds_engine* engine, const ds_render_request* req, ds_render_result* out) {
+    if (!engine || !req || !out || !req->tokens || req->n_tokens <= 0 || !req->word_div ||
+        !req->word_dur || !req->f0 || req->n_frames <= 0) return 1;
+    ds::RenderInputs in;
+    in.tokens.assign(req->tokens, req->tokens + req->n_tokens);
+    if (req->languages) in.languages.assign(req->languages, req->languages + req->n_tokens);
+    in.word_div.assign(req->word_div, req->word_div + req->n_words);
+    in.word_dur.assign(req->word_dur, req->word_dur + req->n_words);
+    if (req->ph_midi) in.ph_midi.assign(req->ph_midi, req->ph_midi + req->n_tokens);
+    else in.ph_midi.assign(req->n_tokens, 60);
+    in.f0.assign(req->f0, req->f0 + req->n_frames);
+    if (req->gender) in.gender.assign(req->gender, req->gender + req->n_frames);
+    if (req->velocity) in.velocity.assign(req->velocity, req->velocity + req->n_frames);
+    if (req->spk) in.spk.assign(req->spk, req->spk + 384);
+    in.n_frames = req->n_frames;
+    in.depth = req->depth;
+    in.steps = req->steps;
+    in.cache_dit_fn = req->cache_dit_fn;
+    in.seed = req->seed;
+    std::vector<float> mel;
+    int frames = 0, bins = 0;
+    std::string err;
+    if (!engine->impl.render_mel(in, &mel, &frames, &bins, &err)) {
+        ds::set_last_error(err);
+        return 1;
+    }
+    out->n_frames = frames;
+    out->n_mel_bins = bins;
+    out->mel = (float*)std::malloc((size_t)frames * bins * sizeof(float));
+    if (!out->mel) { ds::set_last_error("out of memory"); return 1; }
+    std::memcpy(out->mel, mel.data(), (size_t)frames * bins * sizeof(float));
+    return 0;
+}
+
+void ds_render_result_free(ds_render_result* out) {
+    if (!out) return;
+    std::free(out->mel);
+    out->mel = nullptr;
+    out->n_frames = 0;
+    out->n_mel_bins = 0;
+}
+
 void ds_duration_result_free(ds_duration_result* out) {
     if (!out) return;
     std::free(out->ph_dur);
@@ -402,6 +553,7 @@ const char* ds_version(void) {
 }
 
 } // extern "C"
+
 
 
 
