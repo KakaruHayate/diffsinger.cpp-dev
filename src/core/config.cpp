@@ -44,6 +44,7 @@ bool Config::load(const std::string& path, std::string* err) {
     if (j.contains("flags")) {
         const auto& fl = j["flags"];
         use_lang_id          = getb(fl, "use_lang_id", use_lang_id);
+        use_spk_id           = getb(fl, "use_spk_id", use_spk_id);
         use_stretch_embed    = getb(fl, "use_stretch_embed", use_stretch_embed);
         use_variance_scaling = getb(fl, "use_variance_scaling", use_variance_scaling);
         if (fl.contains("f0_embed_type")) f0_embed_type = fl["f0_embed_type"].get<std::string>();
@@ -107,4 +108,5 @@ bool Config::load(const std::string& path, std::string* err) {
 }
 
 } // namespace ds
+
 

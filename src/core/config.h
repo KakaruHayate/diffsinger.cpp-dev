@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <string>
 #include <vector>
@@ -35,6 +35,31 @@ struct Config {
     int   dur_ffn_mult      = 4;
     bool  dur_use_pos_embed = true;
 
+    // shared flags
+    bool  use_spk_id        = true;
+
+    // pitch (variance model)
+    int   pitch_repeat_bins = 64;
+    float pitch_norm_min    = -8.0f;
+    float pitch_norm_max    = 8.0f;
+    float pitch_clip_min    = -12.0f;
+    float pitch_clip_max    = 12.0f;
+    int   pitch_steps       = 20;
+    bool  pitch_use_expr    = true;
+    bool  use_glide_embed   = false;
+    float midi_smooth_width = 0.06f;
+    int   melody_hidden     = 128;
+    int   melody_layers     = 4;
+    int   sample_rate       = 44100;
+    int   hop_size          = 512;
+
+    // variance (variance model)
+    std::vector<std::string> variance_prediction_list;
+    int   variance_repeat_bins = 24;   // per feature
+    int   variance_steps       = 20;
+    std::vector<float> variance_clip_min;
+    std::vector<float> variance_clip_max;
+
     // acoustic
     int   mel_bins          = 128;
     int   aux_channels      = 512;
@@ -57,4 +82,5 @@ struct Config {
 };
 
 } // namespace ds
+
 

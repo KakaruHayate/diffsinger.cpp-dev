@@ -255,11 +255,14 @@ def write_config(out, cfg, kind):
             "use_stretch_embed": bool(cfg.get("use_stretch_embed", False)),
             "use_variance_scaling": bool(cfg.get("use_variance_scaling", False)),
             "f0_embed_type": cfg.get("f0_embed_type", "continuous"),
+            "use_spk_id": bool(cfg.get("use_spk_id", False)),
             "variance_embed_list": [v for v, on in (
                 ("energy", cfg.get("use_energy_embed", False)),
                 ("breathiness", cfg.get("use_breathiness_embed", False)),
                 ("voicing", cfg.get("use_voicing_embed", False)),
                 ("tension", cfg.get("use_tension_embed", False))) if on],
+            "variance_prediction_list": [v for v in ("energy", "breathiness", "voicing", "tension")
+                                         if cfg.get(f"predict_{v}", False)],
             "use_key_shift_embed": bool(cfg.get("use_key_shift_embed", False)),
             "use_speed_embed": bool(cfg.get("use_speed_embed", False)),
             "use_conditioner_cache": bool(cfg.get("use_conditioner_cache", True)),
@@ -281,9 +284,26 @@ def write_config(out, cfg, kind):
             "tension": {"train": [cfg.get("tension_logit_min", -10), cfg.get("tension_logit_max", 10)], "clamp": [-10, 10]},
         },
         "pitch": {"repeat_bins": cfg.get("pitch_prediction_args", {}).get("repeat_bins", 64),
-                  "norm": [-8, 8], "clip": [-12, 12]},
+                  "norm": [cfg.get("pitch_prediction_args", {}).get("pitd_norm_min", -8.0),
+                           cfg.get("pitch_prediction_args", {}).get("pitd_norm_max", 8.0)],
+                  "clip": [cfg.get("pitch_prediction_args", {}).get("pitd_clip_min", -12.0),
+                           cfg.get("pitch_prediction_args", {}).get("pitd_clip_max", 12.0)],
+                  "steps_default": cfg.get("sampling_steps", 20),
+                  "algorithm": cfg.get("sampling_algorithm", "euler"),
+                  "use_expr": True,
+                  "use_glide_embed": bool(cfg.get("use_glide_embed", False)),
+                  "midi_smooth_width": cfg.get("midi_smooth_width", 0.06),
+                  "sample_rate": cfg.get("audio_sample_rate", 44100),
+                  "hop_size": cfg.get("hop_size", 512),
+                  "melody_encoder": {
+                      "hidden_size": cfg.get("melody_encoder_args", {}).get("hidden_size", 128),
+                      "layers": cfg.get("melody_encoder_args", {}).get("enc_layers", 4)}},
         "variance": {"total_repeat_bins": cfg.get("variances_prediction_args", {}).get("total_repeat_bins", 72),
-                     "features": ["breathiness", "voicing", "tension"]},
+                     "features": [v for v in ("energy", "breathiness", "voicing", "tension")
+                                  if cfg.get(f"predict_{v}", False)],
+                     "steps_default": cfg.get("sampling_steps", 20),
+                     "algorithm": cfg.get("sampling_algorithm", "euler"),
+                     "t_start": 0.0},
         "acoustic": {"steps_default": 20, "t_start": cfg.get("T_start", 0.4),
                      "time_scale_factor": cfg.get("time_scale_factor", 1000),
                      "diffusion_type": cfg.get("diffusion_type", "ddpm"),
@@ -315,6 +335,7 @@ def write_config(out, cfg, kind):
 
 if __name__ == "__main__":
     main()
+
 
 
 

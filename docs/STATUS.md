@@ -1,82 +1,49 @@
-# 实现状态 (STATUS)
+﻿# 瀹炵幇鐘舵€?(STATUS)
 
-> 更新: 2026-12-07 · 里程碑：**M0 骨架 / M1 duration / S5 LYNXNet2 / M2 acoustic 完成**
+> 鏇存柊: 2026-12-07 路 閲岀▼纰戯細**M0 楠ㄦ灦 / M1 duration / S5 LYNXNet2 / M2 acoustic 瀹屾垚**
 
-## 已完成
-
-### M0: 工程骨架
-- `CMakeLists.txt` + `cmake/Dependencies.cmake`：C++17，MSVC(VS2019) 构建通过；链接本地已编译的
-  ggml（llama.cpp @ `f0c41e0` + gsv.cpp 334KB patch）的 `ggml-base/cpu/vulkan/ggml` Release 库，
-  构建后自动拷贝 DLL。
-- `include/diffsinger/diffsinger.h`：C ABI v0.1（engine create/destroy、duration、acoustic、
-  错误串、版本）。
-- `src/common/log.*`、`src/core/backend.*`（CPU threadpool / Vulkan 选择）、
-  `src/core/module_file.*`（GGUF no_alloc 读取 → `ggml_backend_alloc_ctx_tensors` → `tensor_set`）、
-  `src/core/config.*`（`model_config.json` 解析）。
-- `src/api/cli_main.cpp`：`inspect | duration | acoustic | bench`。
-- `src/engine/engine.*`：引擎装配（duration/acoustic 模块可选加载）+ C ABI 实现。
-- `tools/convert_modules.py`：duration/variance/acoustic checkpoint → 模块化 GGUF（FFN Conv1d k3 与
-  深度卷积核拆 tap；默认 f32，可选 `--dtype f16w`）。
-
-### M1 duration 阶段 (S1+S2)
-- `src/models/duration.*`：词级 fs2 encoder（RoPE-NEOX、KV mask、conv-tap FFN）+ attention
-  duration predictor（±8 滑窗相对位置 bias）+ host 词级 log-softmax × word_budget + 整数化。
-- 对拍（ONNX `1115_duration`）：`ph_dur` max_abs **8.58e-06**；整数帧 **60/60 完全一致**。
-- CLI：`duration`；CPU ~25–30 ms（T=60）。
-
-### S5 LYNXNet2 去噪骨干
-- `src/models/lynxnet2.*`：conditioner cache Conv1d k1、SinusoidalPosEmb+MLP、SoftSignGLU/SwiGLU、
-  dwconv k31（转换期拆 31 个 `[C]` tap，图上零填充+平移视图+广播乘加）、final LN + output_projection。
-- 纯 torch 参考对拍：acoustic 1024ch **4.27e-05**、pitch 512ch **8.58e-06**、
-  variance 384ch **5.25e-06**（均 PASS）。
-
-### M2 acoustic 阶段（完成）
-- `src/models/acoustic.*`：
-  - **fs2 acoustic condition**：txt/lang/dur embedding、4×encoder（RoPE）、mel2ph gather、
-    stretch-embed（host 正弦表 1001 项 + MLP + gather）、host GRU（stretch_embed_rnn）、
-    pitch / variance(breathiness/voicing/tension) / key_shift / speed / speaker embedding。
-  - **ConvNeXt aux decoder**：inconv(k7) → 6×ConvNeXt（dwconv k7 taps+bias、LN eps=1e-6、
-    pwconv 512→2048→512、gamma）→ outconv(k7) → `*6-6`。
-  - **rectified-flow 采样**：`t_start=max(1-depth, T_start)`、`x=t_start*aux_norm+(1-t_start)*noise`、
-    `dt=(1-t_start)/steps`、20×Euler `x += velocity_fn(x, t*1000, cond)*dt`、反归一化。
-  - dense conv1d 用逐 tap `mul_mat`（F32 精确，替代 im2col；同时修掉 F16 im2col 精度损失）。
-- 对拍（ONNX 图手术导出确定性中间量；参考 mel 由 ONNX condition/aux + torch LYNXNet2 生成）：
-  - condition **1.79e-06**、aux_mel **7.6e-06 / 8.6e-06**、最终 mel **8.44e-05 / 8.58e-05**
-    （两个用例 T=120、T=200 均 PASS）。
-- 引擎/CLI 已接入：`ds_run_acoustic()`（支持外部 noise 或 seed 确定性噪声）+
-  `diffsinger-cli acoustic`；CLI 输出 mel 与参考一致（max 8.44e-05）。
-- 性能（CPU，Ryzen 类 8/16 线程，120 帧 20 步）：**2.34–2.37 s @8t，1.79 s @16t**；
-  固定开销（condition+aux）~280 ms，每步 ~96 ms。M4 需优化（缓存每步 graph/gallocr、
-  conditioner cache、Vulkan）。
-
-### 自动化测试
+## 宸插畬鎴?
+### M0: 宸ョ▼楠ㄦ灦
+- `CMakeLists.txt` + `cmake/Dependencies.cmake`锛欳++17锛孧SVC(VS2019) 鏋勫缓閫氳繃锛涢摼鎺ユ湰鍦板凡缂栬瘧鐨?  ggml锛坙lama.cpp @ `f0c41e0` + gsv.cpp 334KB patch锛夌殑 `ggml-base/cpu/vulkan/ggml` Release 搴擄紝
+  鏋勫缓鍚庤嚜鍔ㄦ嫹璐?DLL銆?- `include/diffsinger/diffsinger.h`锛欳 ABI v0.1锛坋ngine create/destroy銆乨uration銆乤coustic銆?  閿欒涓层€佺増鏈級銆?- `src/common/log.*`銆乣src/core/backend.*`锛圕PU threadpool / Vulkan 閫夋嫨锛夈€?  `src/core/module_file.*`锛圙GUF no_alloc 璇诲彇 鈫?`ggml_backend_alloc_ctx_tensors` 鈫?`tensor_set`锛夈€?  `src/core/config.*`锛坄model_config.json` 瑙ｆ瀽锛夈€?- `src/api/cli_main.cpp`锛歚inspect | duration | acoustic | bench`銆?- `src/engine/engine.*`锛氬紩鎿庤閰嶏紙duration/acoustic 妯″潡鍙€夊姞杞斤級+ C ABI 瀹炵幇銆?- `tools/convert_modules.py`锛歞uration/variance/acoustic checkpoint 鈫?妯″潡鍖?GGUF锛團FN Conv1d k3 涓?  娣卞害鍗风Н鏍告媶 tap锛涢粯璁?f32锛屽彲閫?`--dtype f16w`锛夈€?
+### M1 duration 闃舵 (S1+S2)
+- `src/models/duration.*`锛氳瘝绾?fs2 encoder锛圧oPE-NEOX銆並V mask銆乧onv-tap FFN锛? attention
+  duration predictor锛埪? 婊戠獥鐩稿浣嶇疆 bias锛? host 璇嶇骇 log-softmax 脳 word_budget + 鏁存暟鍖栥€?- 瀵规媿锛圤NNX `1115_duration`锛夛細`ph_dur` max_abs **8.58e-06**锛涙暣鏁板抚 **60/60 瀹屽叏涓€鑷?*銆?- CLI锛歚duration`锛汣PU ~25鈥?0 ms锛圱=60锛夈€?
+### S5 LYNXNet2 鍘诲櫔楠ㄥ共
+- `src/models/lynxnet2.*`锛歝onditioner cache Conv1d k1銆丼inusoidalPosEmb+MLP銆丼oftSignGLU/SwiGLU銆?  dwconv k31锛堣浆鎹㈡湡鎷?31 涓?`[C]` tap锛屽浘涓婇浂濉厖+骞崇Щ瑙嗗浘+骞挎挱涔樺姞锛夈€乫inal LN + output_projection銆?- 绾?torch 鍙傝€冨鎷嶏細acoustic 1024ch **4.27e-05**銆乸itch 512ch **8.58e-06**銆?  variance 384ch **5.25e-06**锛堝潎 PASS锛夈€?
+### M2 acoustic 闃舵锛堝畬鎴愶級
+- `src/models/acoustic.*`锛?  - **fs2 acoustic condition**锛歵xt/lang/dur embedding銆?脳encoder锛圧oPE锛夈€乵el2ph gather銆?    stretch-embed锛坔ost 姝ｅ鸡琛?1001 椤?+ MLP + gather锛夈€乭ost GRU锛坰tretch_embed_rnn锛夈€?    pitch / variance(breathiness/voicing/tension) / key_shift / speed / speaker embedding銆?  - **ConvNeXt aux decoder**锛歩nconv(k7) 鈫?6脳ConvNeXt锛坉wconv k7 taps+bias銆丩N eps=1e-6銆?    pwconv 512鈫?048鈫?12銆乬amma锛夆啋 outconv(k7) 鈫?`*6-6`銆?  - **rectified-flow 閲囨牱**锛歚t_start=max(1-depth, T_start)`銆乣x=t_start*aux_norm+(1-t_start)*noise`銆?    `dt=(1-t_start)/steps`銆?0脳Euler `x += velocity_fn(x, t*1000, cond)*dt`銆佸弽褰掍竴鍖栥€?  - dense conv1d 鐢ㄩ€?tap `mul_mat`锛團32 绮剧‘锛屾浛浠?im2col锛涘悓鏃朵慨鎺?F16 im2col 绮惧害鎹熷け锛夈€?- 瀵规媿锛圤NNX 鍥炬墜鏈鍑虹‘瀹氭€т腑闂撮噺锛涘弬鑰?mel 鐢?ONNX condition/aux + torch LYNXNet2 鐢熸垚锛夛細
+  - condition **1.79e-06**銆乤ux_mel **7.6e-06 / 8.6e-06**銆佹渶缁?mel **8.44e-05 / 8.58e-05**
+    锛堜袱涓敤渚?T=120銆乀=200 鍧?PASS锛夈€?- 寮曟搸/CLI 宸叉帴鍏ワ細`ds_run_acoustic()`锛堟敮鎸佸閮?noise 鎴?seed 纭畾鎬у櫔澹帮級+
+  `diffsinger-cli acoustic`锛汣LI 杈撳嚭 mel 涓庡弬鑰冧竴鑷达紙max 8.44e-05锛夈€?- 鎬ц兘锛圕PU锛孯yzen 绫?8/16 绾跨▼锛?20 甯?20 姝ワ級锛?*2.34鈥?.37 s @8t锛?.79 s @16t**锛?  鍥哄畾寮€閿€锛坈ondition+aux锛墌280 ms锛屾瘡姝?~96 ms銆侻4 闇€浼樺寲锛堢紦瀛樻瘡姝?graph/gallocr銆?  conditioner cache銆乂ulkan锛夈€?
+### 鑷姩鍖栨祴璇?```
+test_norm / test_transpose             # ggml 鍩烘湰绠楀瓙璇箟
+test_duration                          # engine 鍐掔儫
+test_lynxnet2                          # 涓夊楠ㄥ共瀵规媿
+test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 瀵规媿
 ```
-test_norm / test_transpose             # ggml 基本算子语义
-test_duration                          # engine 冒烟
-test_lynxnet2                          # 三套骨干对拍
-test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 对拍
-```
-复现命令见 `docs/README.md` 与各 `tools/make_*_case.py` 头部说明。
+澶嶇幇鍛戒护瑙?`docs/README.md` 涓庡悇 `tools/make_*_case.py` 澶撮儴璇存槑銆?
+## 鏈畬鎴?/ 涓嬩竴姝ワ紙鍧囪秴鍑?M2锛?
+1. **variance / pitch 闃舵**锛圡1 鍓╀綑锛夛細pitch 棰勫鐞嗭紙melody encoder銆乥ase_pitch smooth銆?   delta_pitch_embed銆乺etake銆乵el2ph gather锛? DDIM/reflow 寰幆 + 鍚庡鐞嗭紱variance 棰勫鐞?3 鐗瑰緛/鍚庡鐞嗐€?   瀵规媿 `1115_variance.pitch.onnx` / `variance.onnx`銆?2. **绮惧害鍒囨崲**锛歠32 楠岃瘉璺緞 鈫?榛樿 `f16w` 鏉冮噸锛堥潪 vocoder锛夛紝閲嶈窇 duration/variance/acoustic 瀹瑰樊銆?3. **鎬ц兘 (M4)**锛歛coustic 褰撳墠 CPU 20 姝?2.35 s/120 甯э紝闇€閽堝 20 s 闊抽鍘嬪埌 鈮?8 s 鎬婚绠楋紱
+   浼樺厛缂撳瓨 LYNXNet2 鐨?graph/gallocr銆乧onditioner cache銆乨wconv 铻嶅悎銆乂ulkan 鍚庣銆?4. **Vulkan 楠岃瘉**锛歚mul_mat` 闈炶繛缁緭鍏ャ€乨wconv 骞挎挱涔樺姞銆丟RU锛圚>128 闄愬埗闇€鍥為€€锛夈€乸ipeline cache銆?5. **cache-dit**锛堥粯璁ゅ叧闂紝鍙傛暟闇€閲嶆壂锛夈€乧ache 鍒嗗眰锛坵av/tensor cache 閿渶鍚?backend id锛夈€?6. **M3 vocoder**锛坢ini-NSF銆乻ubpixel M=3銆乫32 绾㈢嚎锛夈€?*M5 API/OpenUtau**銆?
+## 鍏抽敭缁撹锛堝凡瀹炵幇楠岃瘉锛?- ggml 寮犻噺 `[ne0=閫氶亾, ne1=甯` 涓?numpy 鐨勬崲绠楋細`reshape(T,C)` 鍗冲緱 `[T,C]`锛沗[C,T]` 鐨?flat =
+  `c + t*C`锛堜笌琛屼富搴?`[T,C]` 灞曞钩椤哄簭鐩稿悓锛屽彲鐩存帴 memcpy 瀵规媿锛夈€?- RoPE 闇€ 3-D `[head_dim,1,T]` + 缁濆 token 浣嶇疆锛沗GGML_ROPE_TYPE_NEOX` 瀵瑰簲 `interleaved=false`銆?- attention 鐨?value 杞疆鐢?`ggml_cont(ggml_transpose(v))`锛堝凡楠岃瘉锛夈€?- 瀵煎嚭鐨?`dur.onnx` 杈撳嚭宸插惈璇嶇骇 softmax脳budget锛沗acoustic.onnx` 鍐呭惈 If/Loop锛坰hallow reflow锛夛紝
+  鍙敤 `depth`/`steps` 鍔ㄦ€佺瓑浠峰疄鐜般€?- `ggml_norm` 娌?ne0 褰掍竴鍖?= PyTorch LayerNorm(feature)锛沞ncoder LN eps=1e-12锛?  duration predictor 1e-5锛孋onvNeXt aux 1e-6銆?- 娣卞害鍗风Н/瀵嗛泦鍗风Н鐢ㄣ€岄€?tap 骞崇Щ瑙嗗浘銆嶅疄鐜版瘮 im2col 鏇寸簿纭紙F32锛変笖涓嶄緷璧栧悗绔?im2col 鏀寔銆?
 
-## 未完成 / 下一步（均超出 M2）
-
-1. **variance / pitch 阶段**（M1 剩余）：pitch 预处理（melody encoder、base_pitch smooth、
-   delta_pitch_embed、retake、mel2ph gather）+ DDIM/reflow 循环 + 后处理；variance 预处理/3 特征/后处理。
-   对拍 `1115_variance.pitch.onnx` / `variance.onnx`。
-2. **精度切换**：f32 验证路径 → 默认 `f16w` 权重（非 vocoder），重跑 duration/variance/acoustic 容差。
-3. **性能 (M4)**：acoustic 当前 CPU 20 步 2.35 s/120 帧，需针对 20 s 音频压到 ≤18 s 总预算；
-   优先缓存 LYNXNet2 的 graph/gallocr、conditioner cache、dwconv 融合、Vulkan 后端。
-4. **Vulkan 验证**：`mul_mat` 非连续输入、dwconv 广播乘加、GRU（H>128 限制需回退）、pipeline cache。
-5. **cache-dit**（默认关闭，参数需重扫）、cache 分层（wav/tensor cache 键需含 backend id）。
-6. **M3 vocoder**（mini-NSF、subpixel M=3、f32 红线）、**M5 API/OpenUtau**。
-
-## 关键结论（已实现验证）
-- ggml 张量 `[ne0=通道, ne1=帧]` 与 numpy 的换算：`reshape(T,C)` 即得 `[T,C]`；`[C,T]` 的 flat =
-  `c + t*C`（与行主序 `[T,C]` 展平顺序相同，可直接 memcpy 对拍）。
-- RoPE 需 3-D `[head_dim,1,T]` + 绝对 token 位置；`GGML_ROPE_TYPE_NEOX` 对应 `interleaved=false`。
-- attention 的 value 转置用 `ggml_cont(ggml_transpose(v))`（已验证）。
-- 导出的 `dur.onnx` 输出已含词级 softmax×budget；`acoustic.onnx` 内含 If/Loop（shallow reflow），
-  可用 `depth`/`steps` 动态等价实现。
-- `ggml_norm` 沿 ne0 归一化 = PyTorch LayerNorm(feature)；encoder LN eps=1e-12，
-  duration predictor 1e-5，ConvNeXt aux 1e-6。
-- 深度卷积/密集卷积用「逐 tap 平移视图」实现比 im2col 更精确（F32）且不依赖后端 im2col 支持。
+### Pitch 阶段（完成）
+- `src/models/variance_ling.*`：variance 模型的 phoneme 模式 linguistic encoder（txt/lang/ph_dur embed + 4×encoder + final LN）。
+- `src/models/pitch.*`：
+  - melody encoder（note_midi/128 ×(1-note_rest)、log1p(note_dur)、4 层 128 宽 encoder + out_proj→384）；
+  - `mel2ph`/`mel2note`、`base_pitch`（frame MIDI + SinusoidalSmoothingConv1d k=5, replicate padding）；
+  - retake embedding（`w=expr*retake`，`w*E1+(1-w)*E0`）、`delta_pitch_embed(delta/12)`、spk；
+  - reflow：t_start=0、euler 20 步（noise→x，`x += v(x, t*1000, cond)*dt`），每步对非 retake 帧做
+    inpaint rectify（`x = ref_norm*t_next + noise*(1-t_next)`），结束后非 retake 帧回填 `ref_delta`，
+    clamp ±12 后加 `base_pitch`。
+- 对拍（T=140，混合 retake / 全 retake / 全保留三种用例）：
+  - `pitch_cond` **4.6e-05**、`base_pitch` **1.5e-05**；
+  - 全 retake（纯生成，可对 ONNX）：`pitch_pred` **1.30e-04**；
+  - 混合 retake：对 torch inpaint 参考 **1.30e-04**；非 retake 帧与旧 take 完全一致（误差 0）。
+  - 说明：11-16 的 `pitch.onnx` **不含 retake inpaint 分支**（Loop body 只有 Euler），因此 keep 帧用
+    按 deployment 源码实现的 torch 参考（`tools/ref_pitch_inpaint.py`）验证。
+- 修复记录：reflow 中 `[R,T]` 通道优先索引（`t*R+r`，此前写成 `r*T+t`）、retake embedding 布局。
+- 新增 `graph_common.h` 统一 graph helpers（acoustic 已迁移，回归通过）。
