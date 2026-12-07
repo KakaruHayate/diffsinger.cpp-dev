@@ -1,19 +1,19 @@
-# build
-build/
-out/
+﻿# build
+/build/
+/out/
 cmake-build-*/
 
 # local model weights / converted GGUF packages (never commit)
-models/
+/models/
 *.gguf
 
 # local test data and debug dumps
-testdata/
+/testdata/
 *.bin
 *.npy
 
 # research scratch (personal projects, reference audio, notes)
-_research/
+/_research/
 
 # ide
 .vs/
