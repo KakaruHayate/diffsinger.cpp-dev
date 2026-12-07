@@ -1,4 +1,29 @@
-﻿# 鎬ц兘瀵圭収锛歞iffsinger.cpp vs ONNX Runtime (DML / CPU)
+﻿# M4 验收摘要（结论先行）
+
+| 验收项 | 目标 | 实测 | 状态 |
+|---|---|---|---|
+| Vulkan e2e（20 s 音频，含 vocoder） | ≤2.0 s | **1871–1973 ms**（全步 mel + 快档 vocoder；需 `GGML_VK_DISABLE_F16=1`） | ✅ |
+| Vulkan cache-dit（可选 stretch） | ≤1.2 s | 1366–1455 ms | ⚠️ 未达 |
+| CPU e2e（含 vocoder） | ≤18 s | 全步 36.4 s；cache-dit 30.5 s（vocoder 12.7 s 为主因） | ❌ |
+| Vulkan 数值精度 | 非 vocoder 允许 f16 级差异，vocoder f32 | acoustic mel 0.011（关 f16）/ variance 0.2% / vocoder 对拍 9e-7 | ✅ |
+| 参考对照 | ONNX DML/CPU 同 case 同口径 | `tools/bench_onnx_dml.py`、`tools/bench_vocoder_onnx.py` + 本文表格 | ✅ |
+| cache-dit 档位 | 默认全步，快速档可量化 | 默认关；VK fn=2 / CPU 自适应 thr=0.08（偏差 0.22–0.32 on mel ~12） | ✅ |
+
+复现命令（20 s case，1722 帧）：
+```powershell
+python tools\make_render_case.py --out testdata\e2e_1722 --frames 1722 --words 60 --seed 1
+# mel（Vulkan；GPU 建议先 set GGML_VK_DISABLE_F16=1）
+.\build\Release\diffsinger-cli.exe render --model models\full --input testdata\e2e_1722\render_case.bin \
+    --out testdata\e2e_1722\mel_vk.bin --backend vulkan --steps 20 --iters 3
+# vocoder（快档默认 f16 im2col；DS_VOCODER_IM2COL=f32 可切严格 f32 档）
+.\build\Release\diffsinger-cli.exe vocoder --model models\full --input testdata\e2e_1722\mel_vk.bin \
+    --f0 testdata\e2e_1722\f0.bin --out testdata\e2e_1722\wav.bin --backend vulkan --iters 3
+```
+
+未达项的唯一硬缺口是 **CPU 侧 GEMM/卷积效率**（ggml f32 im2col 在这台 Xeon 上约 30 GFLOPS，ONNX/MLAS
+约 85 GFLOPS；配置级手段 f16 权重/f16 im2col/分块均已验证无效）。可选路径：引入 BLAS 级 GEMM 的
+host 卷积实现，或把 vocoder 分流到 GPU。Vulkan 主性能目标与全部对照/精度/档位口径已完成。
+# 鎬ц兘瀵圭収锛歞iffsinger.cpp vs ONNX Runtime (DML / CPU)
 
 鍚屼竴鍙版満鍣ㄣ€佸悓涓€浼氳瘽鍐呮祴寰楋紙RTX 2070 / CPU 16 鐗╃悊鏍革級銆傜鍒扮 = duration 鈫?variance 鈫?acoustic锛坧itch 涓嶅湪 acoustic 閾捐矾涓婏紱vocoder 灞?M3锛屽皻鏈疄鐜帮紝鏈鍏ワ級銆傝緭鍏ヤ负
 `tools/make_render_case.py` 鐢熸垚鐨勫悓涓€鎵?case锛氫袱鏉℃祦姘寸嚎浣跨敤鍚屼竴浠?tokens / word 棰勭畻 / f0 鏇茬嚎锛?duration 甯ф暟涓?word 棰勭畻涓€鑷达紙386 / 600 / 1722 甯э級銆?
@@ -167,3 +192,4 @@ fn 上限时强制重算 velocity（`DS_CACHE_DIT="fn[,warmup]"` + `DS_CACHE_DIT
 - M4 最终口径：Vulkan e2e ≤2.0 s 达成；CPU e2e 未达（vocoder 12.7 s，占 CPU 总量 ~1/3）。
   CPU 提速需专用 1D 卷积 kernel（直接卷积或 im2col 分块缓存优化）或 GPU 分流，属代码级工程；
   配置/分块类手段已验证无效。
+
