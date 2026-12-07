@@ -88,6 +88,14 @@ bool Engine::create(const std::string& model_dir, const ds_options& opts, std::s
             has_variance_ = true;
         }
     }
+    {
+        FILE* f = std::fopen((model_dir + "/vocoder.gguf").c_str(), "rb");
+        if (f) {
+            std::fclose(f);
+            if (!vocoder_.load(model_dir, backend_.get(), cfg_, err)) return false;
+            has_vocoder_ = true;
+        }
+    }
     model_dir_ = model_dir;
     return true;
 }
@@ -299,6 +307,18 @@ bool Engine::render_mel(const RenderInputs& in, std::vector<float>* mel, int* n_
     }
     *n_mel_bins = cfg_.mel_bins;
     return true;
+}
+
+bool Engine::vocode(const std::vector<float>& mel, const std::vector<float>& f0, int n_frames,
+                    std::vector<float>* wav, std::string* err) {
+    if (!has_vocoder_) { if (err) *err = "vocoder module not loaded"; return false; }
+    if ((int)mel.size() != n_frames * cfg_.mel_bins) { if (err) *err = "mel size mismatch"; return false; }
+    if ((int)f0.size() != n_frames) { if (err) *err = "f0 size mismatch"; return false; }
+    VocoderInputs in;
+    in.mel = mel;
+    in.f0 = f0;
+    in.n_frames = n_frames;
+    return vocoder_.run(in, wav, err);
 }
 
 } // namespace ds
@@ -539,6 +559,31 @@ void ds_render_result_free(ds_render_result* out) {
     out->mel = nullptr;
     out->n_frames = 0;
     out->n_mel_bins = 0;
+}
+
+int ds_run_vocoder(ds_engine* engine, const ds_vocoder_request* req, ds_vocoder_result* out) {
+    if (!engine || !req || !out || !req->mel || req->n_frames <= 0) return 1;
+    std::vector<float> mel(req->mel, req->mel + (size_t)req->n_frames * req->n_mel_bins);
+    std::vector<float> f0;
+    if (req->f0) f0.assign(req->f0, req->f0 + req->n_frames);
+    std::vector<float> wav;
+    std::string err;
+    if (!engine->impl.vocode(mel, f0, req->n_frames, &wav, &err)) {
+        ds::set_last_error(err);
+        return 1;
+    }
+    out->n_samples = (int)wav.size();
+    out->wav = (float*)std::malloc(wav.size() * sizeof(float));
+    if (!out->wav) { ds::set_last_error("out of memory"); return 1; }
+    std::memcpy(out->wav, wav.data(), wav.size() * sizeof(float));
+    return 0;
+}
+
+void ds_vocoder_result_free(ds_vocoder_result* out) {
+    if (!out) return;
+    std::free(out->wav);
+    out->wav = nullptr;
+    out->n_samples = 0;
 }
 
 void ds_duration_result_free(ds_duration_result* out) {

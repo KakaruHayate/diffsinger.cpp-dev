@@ -12,6 +12,7 @@
 #include "models/pitch.h"
 #include "models/variance.h"
 #include "models/variance_ling.h"
+#include "models/vocoder.h"
 
 namespace ds {
 
@@ -39,6 +40,8 @@ public:
                       VarianceOutputs* out, std::string* err);
     bool render_mel(const RenderInputs& in, std::vector<float>* mel, int* n_frames,
                     int* n_mel_bins, std::string* err);
+    bool vocode(const std::vector<float>& mel, const std::vector<float>& f0, int n_frames,
+                std::vector<float>* wav, std::string* err);
 
 private:
     std::string backend_kind_;
@@ -56,6 +59,8 @@ private:
     bool          has_pitch_ = false;
     VarianceStage variance_;
     bool          has_variance_ = false;
+    VocoderStage  vocoder_;
+    bool          has_vocoder_ = false;
 };
 
 } // namespace ds

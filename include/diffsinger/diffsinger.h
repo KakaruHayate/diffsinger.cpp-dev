@@ -149,6 +149,21 @@ typedef struct {
 int  ds_run_render(ds_engine* engine, const ds_render_request* req, ds_render_result* out);
 void ds_render_result_free(ds_render_result* out);
 
+typedef struct {
+    const float* mel;        // [n_frames * n_mel_bins] row-major
+    const float* f0;         // [n_frames] Hz (required, 0 = unvoiced)
+    int32_t      n_frames;
+    int32_t      n_mel_bins; // must match the loaded vocoder (128)
+} ds_vocoder_request;
+
+typedef struct {
+    float*  wav;             // [n_samples] mono, sampling_rate = vocoder config (44100)
+    int32_t n_samples;
+} ds_vocoder_result;
+
+int  ds_run_vocoder(ds_engine* engine, const ds_vocoder_request* req, ds_vocoder_result* out);
+void ds_vocoder_result_free(ds_vocoder_result* out);
+
 void ds_duration_result_free(ds_duration_result* out);
 const char* ds_last_error(void);
 const char* ds_version(void);

@@ -264,3 +264,12 @@ test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 瀵�
 - 下一步：核对 `ggml_conv_1d` 的 kernel 展平顺序（a reshape 为 [K*IC, OC]）与 `ggml_im2col` 的
   [IC*K] 行布局是否一致（疑本 fork im2col 采用 IC 优先），可用 K=1 卷积或 1×1 kernel 单点验证；
   确认后调整权重导出 layout 或改用显式 im2col + mul_mat。
+
+### M3 vocoder（第 15 轮）：接通并对拍通过
+- 关键修复：mel 输入布局（调用方 [T,C] 行主序 → ggml ne0-fastest 需要 [C,T] 转置）；
+  conv 使用 **F32 im2col**（`ggml_im2col_fast_1d` + 显式 reshape/mul_mat），对拍 torch 波形
+  **max 9.2e-7**；vocoder 已接入 Engine / ds_run_vocoder / CLI `vocoder` 命令（带 f0）。
+- 实测 20 s：vocoder Vulkan 694 ms、CPU16 12730 ms；含 vocoder e2e：Vulkan 全步 2022 ms /
+  cache-dit 1606 ms；CPU 36.4 s / 30.5 s。
+- 结论：M4 Vulkan e2e（cache-dit 档）已达标；全步差 1%；CPU 侧 vocoder 成新瓶颈（需 f16 im2col 或
+  专用 kernel/GPU 分流）。

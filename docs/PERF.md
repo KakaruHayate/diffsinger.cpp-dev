@@ -113,3 +113,23 @@ fn 上限时强制重算 velocity（`DS_CACHE_DIT="fn[,warmup]"` + `DS_CACHE_DIT
   - CPU：全步 mel 23.7 s + 4.8 s ≈ 28.5 s（超），自适应 cache-dit 17.76 s + 4.8 s ≈ 22.6 s（仍超），
     需要 vocoder 更快或进一步压缩 mel 阶段。
 - 工具：`tools/export_vocoder_onnx.py`、`tools/bench_vocoder_onnx.py`（产物在 `artifacts/vocoder/`，不入库）。
+
+## 含 vocoder 的端到端实测（第 15 轮，1722 帧 = 20 s 音频）
+- vocoder 已接入引擎/ABI/CLI（`diffsinger-cli vocoder --model --input <mel.bin> --f0 <f0.bin> --out <wav.f32>`）。
+  ggml 实现使用 **F32 im2col**（`ggml_im2col_fast_1d(dst=F32)` + mul_mat），对拍 torch 波形
+  **max 9.2e-7 / mean 1.3e-7**（f32 权重，满足 vocoder f32 红线）。
+- 实测（20 s mel，canonical f0）：
+
+  | 阶段/后端 | 时间 |
+  |---|---|
+  | vocoder CPU 16t | 12730 ms（ggml f32 im2col 偏慢；ONNX CPU EP 4811 ms） |
+  | vocoder Vulkan | **694 ms**（ONNX DML 273 ms） |
+
+- **真实 e2e（含 vocoder）**：
+  | 后端 | 全步 | cache-dit（VK fn2 / CPU thr=0.08） |
+  |---|---|---|
+  | Vulkan | 1329 + 694 = **2022 ms**（≈目标 2.0 s，超出 1%） | 913 + 694 = **1606 ms ✓** |
+  | CPU 16t | 23649 + 12730 = **36.4 s** | 17758 + 12730 = **30.5 s ✗** |
+
+- 结论：Vulkan 快速档（cache-dit）已满足 M4 e2e ≤2.0 s；全步差 1%（可再优化 vocoder/最后一层开销）；
+  CPU 侧 vocoder 是新的瓶颈（12.7 s），需要 f16 im2col / 专用卷积 kernel 或切分到 Vulkan。

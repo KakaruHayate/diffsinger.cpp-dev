@@ -25,7 +25,13 @@ ggml_tensor* conv1d(GraphCtx& c, const std::string& name, ggml_tensor* x, int pa
                     pad, dil);
         std::fflush(stdout);
     }
-    ggml_tensor* y = ggml_conv_1d(c.ctx, W, x, 1, pad, dil);
+    // F32 im2col (vocoder is the f32 red line): ggml_conv_1d uses an F16 im2col buffer even
+    // for F32 kernels, which costs ~1e-3 on the waveform.
+    ggml_tensor* im2col = ggml_im2col_fast_1d(c.ctx, W, x, 1, pad, dil, GGML_TYPE_F32, 1);
+    ggml_tensor* y = ggml_mul_mat(c.ctx,
+        ggml_reshape_2d(c.ctx, im2col, im2col->ne[0], im2col->ne[2] * im2col->ne[1]),
+        ggml_reshape_2d(c.ctx, W, W->ne[0] * W->ne[1], W->ne[2]));
+    y = ggml_reshape_3d(c.ctx, y, im2col->ne[1], W->ne[2], im2col->ne[2]);
     ggml_tensor* b = ggml_reshape_2d(c.ctx, B, 1, B->ne[0]);
     return ggml_add(c.ctx, y, b);
 }
@@ -222,9 +228,14 @@ bool VocoderStage::run(const VocoderInputs& in, std::vector<float>* wav, std::st
     x = ggml_tanh(ctx, x);
     ggml_set_output(x);
 
+    // ggml tensors are ne0-fastest: the [T, C] conv layout wants mel_cm[c*T + t], while the
+    // caller provides row-major [t*C + c]; transpose on the host.
+    std::vector<float> mel_cm((size_t)T * M);
+    for (int t = 0; t < T; t++)
+        for (int m = 0; m < M; m++) mel_cm[(size_t)m * T + t] = in.mel[(size_t)t * M + m];
     std::vector<float> out;
     GraphFeeds feeds = {
-        {i_mel, {in.mel.data(), in.mel.size() * sizeof(float)}},
+        {i_mel, {mel_cm.data(), mel_cm.size() * sizeof(float)}},
         {i_src, {sines.data(), sines.size() * sizeof(float)}},
     };
     if (!g_run_graph(backend_, ctx, x, &out, feeds, "vocoder", err, &dumps, dump_dir)) {
