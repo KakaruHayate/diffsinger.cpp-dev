@@ -32,3 +32,4 @@ __pycache__/
 # debug dumps
 *.f32
 
+tools/prof/
