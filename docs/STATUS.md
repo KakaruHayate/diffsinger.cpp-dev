@@ -233,3 +233,14 @@ test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 瀵�
 - 对本引擎的预算：Vulkan mel 1329/913 ms + vocoder 若 ≤500 ms → ≈1.4–1.8 s（可达 M4 目标）；
   CPU 侧仍需 vocoder 更快或进一步压缩 mel 阶段（当前 17.76 s 缓存档 + 4.8 s ≈ 22.6 s）。
 - 下一步（M3）：`tools/convert_vocoder.py` + ggml PC-NSF-HiFiGAN 实现与逐层对拍。
+
+### M3 起步：PC-NSF-HiFiGAN ggml 移植（进行中）
+- `tools/convert_vocoder.py`：从参考 ckpt 构建 Generator、去除 weight_norm、按 ggml 约定导出
+  `vocoder.gguf`（Conv1d [Cout,Cin,K]→[K,Cin,Cout]，ConvTranspose1d [Cin,Cout,K]→[K,Cout,Cin]）+
+  `vocoder_config.json`（196 tensors / 98 convs）。
+- `tools/make_vocoder_case.py`：生成 mel/f0 输入与 torch 参考波形（T=32 → 16384 samples，peak 0.153）。
+- `src/models/vocoder.{h,cpp}`：host 端 fastsinegen（mini_nsf 相位累加）+ conv_pre/ups/resblocks/
+  source_conv/conv_post/leaky_relu/tanh 的 ggml 图；`tests/test_vocoder` 对拍入口已加。
+- 当前阻塞：ggml_conv_transpose_1d_ext 在构建图时触发 `ggml_im2col` 断言
+  （"b too small compared to a"），需要核对 transposed-conv 的 kernel/data 形状约定（或用
+  零插值 + 翻转核 conv 的等价实现）。下一步修复后跑通 wav 对拍，再接入 render 输出音频与 e2e 验收。

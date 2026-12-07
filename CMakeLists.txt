@@ -63,3 +63,5 @@ add_executable(test_variance "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_variance.cp
 target_link_libraries(test_variance PRIVATE diffsinger_core)
 add_executable(test_engine_abi "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_engine_abi.cpp")
 target_link_libraries(test_engine_abi PRIVATE diffsinger_core)
+add_executable(test_vocoder "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_vocoder.cpp")
+target_link_libraries(test_vocoder PRIVATE diffsinger_core)
