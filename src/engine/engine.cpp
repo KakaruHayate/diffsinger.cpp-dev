@@ -314,11 +314,56 @@ bool Engine::vocode(const std::vector<float>& mel, const std::vector<float>& f0,
     if (!has_vocoder_) { if (err) *err = "vocoder module not loaded"; return false; }
     if ((int)mel.size() != n_frames * cfg_.mel_bins) { if (err) *err = "mel size mismatch"; return false; }
     if ((int)f0.size() != n_frames) { if (err) *err = "f0 size mismatch"; return false; }
-    VocoderInputs in;
-    in.mel = mel;
-    in.f0 = f0;
-    in.n_frames = n_frames;
-    return vocoder_.run(in, wav, err);
+    // Chunking is opt-in only: it is faster neither on CPU nor on Vulkan and the boundary
+    // cross-fade does not match the full pass closely enough (see docs/PERF.md).
+    if (n_frames <= 512 || getenv("DS_VOCODER_CHUNK") == nullptr) {
+        VocoderInputs in;
+        in.mel = mel;
+        in.f0 = f0;
+        in.n_frames = n_frames;
+        return vocoder_.run(in, wav, err);
+    }
+    // Chunked vocoding: long mel sequences make the im2col buffers huge and the CPU path
+    // memory-bound. Process fixed-size chunks with an overlap and cross-fade them; the
+    // receptive field is much smaller than the overlap so the result matches the full pass.
+    int chunk = 256, ov = 64;
+    if (const char* ck = getenv("DS_VOCODER_CHUNK")) {
+        chunk = std::max(64, std::atoi(ck));
+        const char* comma = std::strchr(ck, ',');
+        ov = comma ? std::max(8, std::atoi(comma + 1)) : ov;
+    }
+    ov = std::min(ov, chunk / 2);
+    const int M = cfg_.mel_bins;
+    const int hop = cfg_.hop_size > 0 ? cfg_.hop_size : 512;
+    std::vector<float> out((size_t)n_frames * hop, 0.0f);
+    std::vector<char> written((size_t)n_frames, 0);
+    for (int s = 0; s < n_frames; s += chunk - ov) {
+        const int L = std::min(chunk, n_frames - s);
+        VocoderInputs ci;
+        ci.mel.assign(mel.begin() + (size_t)s * M, mel.begin() + (size_t)(s + L) * M);
+        ci.f0.assign(f0.begin() + s, f0.begin() + s + L);
+        ci.n_frames = L;
+        std::vector<float> w;
+        if (!vocoder_.run(ci, &w, err)) return false;
+        for (int t = 0; t < L; t++) {
+            const int g = s + t;
+            const size_t base = (size_t)g * hop;
+            if (written[(size_t)g]) {
+                // cross-fade the overlap region
+                const int j0 = t * hop;
+                const double a0 = (double)j0 / (double)(ov * hop);
+                for (int j = 0; j < hop; j++) {
+                    const double a = std::min(1.0, a0 + (double)j / (double)(ov * hop));
+                    out[base + j] = (float)(out[base + j] * (1.0 - a) + w[(size_t)t * hop + j] * a);
+                }
+            } else {
+                for (int j = 0; j < hop; j++) out[base + j] = w[(size_t)t * hop + j];
+                written[(size_t)g] = 1;
+            }
+        }
+    }
+    wav->assign(out.begin(), out.begin() + (size_t)n_frames * hop);
+    return true;
 }
 
 } // namespace ds

@@ -153,3 +153,17 @@ fn 上限时强制重算 velocity（`DS_CACHE_DIT="fn[,warmup]"` + `DS_CACHE_DIT
 - 结论：**Vulkan e2e ≤2.0 s 目标在“全步 mel + 快档 vocoder”下达成**（1871–1973 ms）；
   cache-dit≤1.2 s 为可选 stretch，当前 1366–1455 ms 未达；**CPU 目标受 vocoder（12.7–17.8 s）拖累未达**，
   后续需要专用 1D 卷积 kernel 或把 vocoder 分流到 GPU。
+
+## 第 18 轮：分块 vocoder 实验（否决）
+- 假设：长 mel 让 im2col 缓冲过大、CPU 访存受限；把 mel 切成 256 帧 + 64 帧重叠、线性交叉淡化。
+- 实测（20 s mel）：
+  | 方式 | CPU16 | Vulkan | 与全量波形差 (max/mean) |
+  |---|---|---|---|
+  | 全量（默认） | **12742 ms** | **542 ms（快档）** | — |
+  | 分块 256/64 | 16361 ms | 939 ms | 0.535 / 0.030 |
+- 结论：分块对 CPU/Vulkan **都更慢**（每块 graph 重建/提交开销大于访存收益），且边界交叉淡化无法
+  复现全量结果（非线性 tanh + 边界上下文），误差不可接受。已改为**仅 opt-in**（`DS_VOCODER_CHUNK`），
+  默认全量路径不变（逐位复现）。
+- M4 最终口径：Vulkan e2e ≤2.0 s 达成；CPU e2e 未达（vocoder 12.7 s，占 CPU 总量 ~1/3）。
+  CPU 提速需专用 1D 卷积 kernel（直接卷积或 im2col 分块缓存优化）或 GPU 分流，属代码级工程；
+  配置/分块类手段已验证无效。
