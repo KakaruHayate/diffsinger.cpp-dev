@@ -75,3 +75,21 @@ python tools\bench_onnx_dml.py --iters 5
   | fn=4（极速档） | ~700 ms（600f 实测 177 ms） | ~10 s | 0.88 / 0.121 |
   mel 量程约 14；质量档默认保持全步，快速档满足 CPU ≤18 s 与 VK cache-dit ≤1.2 s 目标。
   感知/ABX 扫描待 M3 vocoder 就绪后补做。
+
+## 补充：自适应 cache-dit（第 10 轮）→ CPU ≤18 s 目标达成
+新增 **threshold 自适应复用**：不再固定每 fn 步刷新，而是在“距上次刷新后的相对 L2 变化 ≥ threshold”或达到
+fn 上限时强制重算 velocity（`DS_CACHE_DIT="fn[,warmup]"` + `DS_CACHE_DIT_THR=thr`；默认关闭、默认 thr=0）。
+
+1722 帧（≈20 s 音频）实测（CPU 16 线程；mel 量程约 12）：
+
+| 配置 | CPU16 e2e | mel 偏差 vs 全步 (max/mean) |
+|---|---|---|
+| 全步（默认） | 23.7 s | — |
+| 自适应 thr=0.05, fn=20 | 23.2 s（几乎不触发复用） | 0 |
+| **自适应 thr=0.08, fn=20** | **17.76 s ✓** | **0.225 / 0.033** |
+| 自适应 thr=0.10, fn=20 | 13.84 s | 0.346 / 0.043 |
+| 固定 fn=2 | 14.0 s | 0.32 / 0.044 |
+
+→ **thr=0.08 在满足 CPU ≤18 s 的同时，偏差比固定 fn=2 更小**（0.225 vs 0.32 max）；
+  Vulkan 侧 thr=0.10 偏差与 CPU 一致（0.35/0.043），时间约 0.9–1.0 s，仍在 cache-dit ≤1.2 s 内。
+  默认仍为全步（cache-dit 默认关），需要 CPU 速度档时建议 thr=0.08。

@@ -577,7 +577,8 @@ bool AcousticStage::run_aux(const std::vector<float>& condition, int T, std::vec
 bool AcousticStage::run_reflow(const std::vector<float>& condition,
                               const std::vector<float>& aux_mel, const std::vector<float>& noise,
                               float depth, int steps, int T, std::vector<float>* mel,
-                              std::string* err, bool cache_dit, int cache_fn, int cache_warmup) {
+                              std::string* err, bool cache_dit, int cache_fn, int cache_warmup,
+                              float cache_thr) {
     const int M = cfg_.mel_bins;
     const float k = (cfg_.spec_max - cfg_.spec_min) / 2.0f;
     const float b = (cfg_.spec_max + cfg_.spec_min) / 2.0f;
@@ -590,6 +591,8 @@ bool AcousticStage::run_reflow(const std::vector<float>& condition,
     const float dt = (1.0f - t_start) / (float)n_steps;
     const int fn = cache_dit ? std::max(1, cache_fn) : 1;
     const int warm = cache_dit ? std::max(0, cache_warmup) : 0;
+    std::vector<float> x_fresh;   // x snapshot at the last fresh velocity evaluation
+    std::vector<float> delta;
     const char* rf_dump = getenv("DS_ACOUSTIC_REFLOW_DUMP");
     auto write_f32 = [&](const char* nm, const std::vector<float>& buf) {
         if (!rf_dump) return;
@@ -603,10 +606,22 @@ bool AcousticStage::run_reflow(const std::vector<float>& condition,
     write_f32("rf_noise", noise);
     for (int s = 0; s < n_steps; s++) {
         const float t = ((float)s * dt + t_start) * cfg_.time_scale_factor;
-        // cache-dit: reuse the previous velocity for `fn - 1` steps after a fresh evaluation.
-        const bool fresh = !cache_dit || s < warm || ((s - warm) % fn == 0);
+        // cache-dit: reuse the previous velocity until the next scheduled refresh, but force a
+        // refresh as soon as the state moved too far from the last fresh evaluation (relative L2).
+        bool fresh = !cache_dit || s < warm || ((s - warm) % fn == 0);
+        if (cache_dit && cache_thr > 0.0f && !fresh && !x_fresh.empty()) {
+            double num = 0.0, den = 0.0;
+            for (size_t i = 0; i < x.size(); i++) {
+                const double d = (double)x[i] - x_fresh[i];
+                num += d * d;
+                den += (double)x_fresh[i] * x_fresh[i];
+            }
+            const double rel = std::sqrt(num / std::max(1e-12, den));
+            if (rel >= (double)cache_thr) fresh = true;
+        }
         if (fresh) {
             if (!velocity_.run(x, condition, t, T, &v, err)) return false;
+            x_fresh = x;
             if (s == 0) { write_f32("rf_v0", v); }
         }
         for (size_t i = 0; i < x.size(); i++) x[i] += v[i] * dt;

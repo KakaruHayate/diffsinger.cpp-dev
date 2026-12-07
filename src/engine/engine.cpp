@@ -133,9 +133,15 @@ bool Engine::run_acoustic(const AcousticInputs& in, float depth, int steps, cons
         const char* comma = std::strchr(cde, ',');
         cd_warm = comma ? std::max(0, std::atoi(comma + 1)) : 0;
     }
+    float cd_thr = cfg_.cache_dit_threshold;
+    if (const char* cdt = getenv("DS_CACHE_DIT_THR")) {
+        if (getenv("DS_CACHE_DIT") == nullptr) cd_enable = true;
+        cd_thr = (float)std::atof(cdt);
+    }
+    if (!std::getenv("DS_CACHE_DIT_THR")) cd_thr = 0.0f;   // threshold mode only via env override
     std::vector<float> out_mel;
     if (!acoustic_.run_reflow(condition, aux, nz, depth, steps, T, &out_mel, err,
-                              cd_enable, cd_fn, cd_warm)) return false;
+                              cd_enable, cd_fn, cd_warm, cd_thr)) return false;
     if ((int)out_mel.size() != M * T) { if (err) *err = "mel size mismatch"; return false; }
     *mel = std::move(out_mel);
     *n_frames = T;

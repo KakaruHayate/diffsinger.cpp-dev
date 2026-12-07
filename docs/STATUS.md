@@ -218,3 +218,11 @@ test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 瀵�
   “f32 红线仅 vocoder”策略接受，精确保真走 CPU。
 - cache-dit 档位定稿：全步（默认质量档）/ fn=2（快速档：VK 913 ms、CPU 14.0 s，mel 偏差 0.32）、
   fn=4（极速档：VK ~0.7 s、CPU ~10 s，偏差 0.88）；默认仍关闭，感知扫描待 M3。
+
+### M4 第 10 轮：自适应 cache-dit —— CPU ≤18 s 达成
+- 实现 threshold 自适应复用（相对 L2 变化 ≥ thr 或 fn 上限时刷新），env：`DS_CACHE_DIT="fn[,warmup]"`
+  + `DS_CACHE_DIT_THR=thr`；默认关闭、默认 thr=0，全步路径逐位不变（`test_acoustic` PASS）。
+- 1722 帧：全步 CPU16 23.7 s → **thr=0.08 时 17.76 s（≤18 s 目标达成）**，mel 偏差 max 0.225 / mean 0.033
+  （优于固定 fn=2 的 0.32/0.044）；thr=0.10 为 13.84 s（偏差 0.346）。Vulkan thr=0.10 e2e ≈0.9–1.0 s。
+- M4 指标现状：Vulkan 全步 1329 ms ✓、Vulkan cache-dit ≤1.2 s ✓、CPU 全步 23.7 s ✗ / 自适应缓存档 17.76 s ✓；
+  精度口径定稿；剩含 vocoder 的最终 e2e（M3）。
