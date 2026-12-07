@@ -155,6 +155,13 @@ bool VocoderStage::run(const VocoderInputs& in, std::vector<float>* wav, std::st
     if (!ctx) { if (err) *err = "ggml_init failed"; return false; }
     GraphCtx c; c.ctx = ctx; c.mod = mod_.get(); c.cfg = &cfg_; c.prefix = "";
 
+    const char* dump_dir = getenv("DS_VOCODER_DUMP");
+    std::vector<std::pair<std::string, ggml_tensor*>> dumps;
+    auto dump = [&](const char* nm, ggml_tensor* t) {
+        if (!dump_dir) return;
+        ggml_set_output(t);
+        dumps.emplace_back(nm, t);
+    };
     ggml_tensor* i_mel = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, T, M);
     ggml_set_input(i_mel);
     ggml_tensor* i_src = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, src_len, 1);
@@ -162,6 +169,7 @@ bool VocoderStage::run(const VocoderInputs& in, std::vector<float>* wav, std::st
 
     ggml_tensor* x = conv1d(c, "conv_pre", i_mel, 3, err);
     if (!x) { ggml_free(ctx); return false; }
+    dump("conv_pre", x);
     const int n_ups = (int)vcfg_.upsample_rates.size();
     const int n_kern = (int)vcfg_.resblock_kernel_sizes.size();
     std::vector<ggml_tensor*> rb_taps;  // unused, keep graph alive
@@ -171,6 +179,7 @@ bool VocoderStage::run(const VocoderInputs& in, std::vector<float>* wav, std::st
         const int k = vcfg_.upsample_kernel_sizes[i];
         x = conv_transpose1d(c, "ups." + std::to_string(i), x, u, (k - u) / 2, err);
         if (!x) { ggml_free(ctx); return false; }
+        dump(("up" + std::to_string(i)).c_str(), x);
         if (i == 1) {
             ggml_tensor* src_conv = conv1d(c, "source_conv", i_src, 0, err);
             if (!src_conv) { ggml_free(ctx); return false; }
@@ -180,6 +189,7 @@ bool VocoderStage::run(const VocoderInputs& in, std::vector<float>* wav, std::st
                 return false;
             }
             x = ggml_add(ctx, x, src_conv);
+            dump("up1_src", x);
         }
         ggml_tensor* xs = nullptr;
         for (int j = 0; j < n_kern; j++) {
@@ -203,10 +213,12 @@ bool VocoderStage::run(const VocoderInputs& in, std::vector<float>* wav, std::st
             xs = xs ? ggml_add(ctx, xs, h) : h;
         }
         x = ggml_scale(ctx, xs, 1.0f / (float)n_kern);
+        dump(("res" + std::to_string(i)).c_str(), x);
     }
     x = leaky(ctx, x, 0.01f);
     x = conv1d(c, "conv_post", x, 3, err);
     if (!x) { ggml_free(ctx); return false; }
+    dump("conv_post", x);
     x = ggml_tanh(ctx, x);
     ggml_set_output(x);
 
@@ -215,7 +227,7 @@ bool VocoderStage::run(const VocoderInputs& in, std::vector<float>* wav, std::st
         {i_mel, {in.mel.data(), in.mel.size() * sizeof(float)}},
         {i_src, {sines.data(), sines.size() * sizeof(float)}},
     };
-    if (!g_run_graph(backend_, ctx, x, &out, feeds, "vocoder", err)) {
+    if (!g_run_graph(backend_, ctx, x, &out, feeds, "vocoder", err, &dumps, dump_dir)) {
         ggml_free(ctx);
         return false;
     }

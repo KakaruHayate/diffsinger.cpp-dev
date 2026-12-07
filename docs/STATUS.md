@@ -253,3 +253,14 @@ test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 瀵�
   但与 torch 参考波形仍有偏差：**max_abs 0.2197 / mean_abs 0.0369（峰值 0.153）**。
 - 下一步调试（逐层）：给 conv_pre / ups / 每个 resblock / conv_post 加 dump，与 torch 中间量逐个比对，
   重点怀疑 transposed conv 的 padding/核翻转语义与 source 相位；定位后再调 f16 精度与性能。
+
+### M3 调试（第 14 轮）：逐层 dump 定位到 conv_pre
+- `make_vocoder_case.py` 现输出各阶段 torch 参考（source/conv_pre/up0..4/res0..4/conv_post）；
+  `vocoder.cpp` 通过 `DS_VOCODER_DUMP` 用 `g_run_graph` 的 dumps 参数输出同名中间量（修复了此前
+  “g_run_graph 已释放 gallocr 后再读 dump 导致访问违例”的崩溃）。
+- 对比结果：**conv_pre 即已偏离**（max 1.20 / mean 0.172，refmax 10.8），后续层继续放大；f16 与 f32
+  权重误差完全一致 → 不是精度问题。conv_pre 误差结构：每通道相关系数均值仅 0.34，但通道求和相关 0.92
+  → 典型“通道/核展平顺序不一致”而非整体布局错误。
+- 下一步：核对 `ggml_conv_1d` 的 kernel 展平顺序（a reshape 为 [K*IC, OC]）与 `ggml_im2col` 的
+  [IC*K] 行布局是否一致（疑本 fork im2col 采用 IC 优先），可用 K=1 卷积或 1×1 kernel 单点验证；
+  确认后调整权重导出 layout 或改用显式 im2col + mul_mat。

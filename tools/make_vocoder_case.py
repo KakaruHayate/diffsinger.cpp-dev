@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Generate a vocoder parity case: mel/f0 input + torch reference waveform.
+"""Generate a vocoder parity case: mel/f0 input + torch reference waveform and stage dumps.
 
 Case layout (little endian):
   int32 n_frames
   float32 mel[n_frames * 128]  (row-major [T,128], same as the vocoder ONNX input)
   float32 f0[n_frames]         (Hz, 0 = unvoiced)
   float32 ref_wav[n_samples]   (torch output of the reference generator)
+Also writes ref_stage_<name>.bin for layer-by-layer debugging.
 """
 import argparse
 import json
@@ -14,9 +15,11 @@ import sys
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 
 WEIGHTS = r'J:\MODEL1116\DiffSinger-merge-pr-333-mulaw'
 VOC_DIR = os.path.join(WEIGHTS, 'checkpoints', 'pc_nsf_hifigan_44.1k_hop512_128bin_2025.02')
+LRELU = 0.1
 
 
 def main():
@@ -41,14 +44,45 @@ def main():
     mel = rng.standard_normal((T, 128)).astype(np.float32) * 0.5 - 3.0
     f0 = rng.uniform(120, 400, T).astype(np.float32)
     f0[rng.random(T) < 0.2] = 0.0  # unvoiced frames
+    mel_t = torch.from_numpy(mel.T[None])       # [1,128,T]
+    f0_t = torch.from_numpy(f0[None])           # [1,T]
+
+    stages = {}
     with torch.no_grad():
-        wav = gen(torch.from_numpy(mel.T[None]), torch.from_numpy(f0[None])).squeeze(1).numpy()[0]
+        har = gen.fastsinegen(f0_t)             # [1,1,T*64]
+        stages['source'] = har
+        x = gen.conv_pre(mel_t)                 # [1,512,T]
+        stages['conv_pre'] = x
+        n_ups, n_kern = gen.num_upsamples, gen.num_kernels
+        for i in range(n_ups):
+            x = F.leaky_relu(x, LRELU)
+            x = gen.ups[i](x)
+            stages[f'up{i}'] = x
+            if i == 1:
+                x = x + gen.source_conv(har)
+                stages['up1_src'] = x
+            xs = None
+            for j in range(n_kern):
+                rb = gen.resblocks[i * n_kern + j](x)
+                xs = rb if xs is None else xs + rb
+            x = xs / n_kern
+            stages[f'res{i}'] = x
+        x = F.leaky_relu(x)
+        x = gen.conv_post(x)
+        stages['conv_post'] = x
+        wav = torch.tanh(x).squeeze(1)[0]
+
     with open(os.path.join(args.out, 'in.bin'), 'wb') as f:
         np.int32(T).tofile(f)
         mel.tofile(f)
         f0.tofile(f)
-    np.ascontiguousarray(wav).tofile(os.path.join(args.out, 'ref_wav.bin'))
-    print(f'[vocoder case] {args.out}: T={T} samples={wav.size} peak={np.abs(wav).max():.4f}')
+    np.ascontiguousarray(wav.numpy()).tofile(os.path.join(args.out, 'ref_wav.bin'))
+    for name, t in stages.items():
+        a = t.detach().cpu().numpy().astype(np.float32)
+        np.ascontiguousarray(a).tofile(os.path.join(args.out, f'ref_stage_{name}.bin'))
+    print(f'[vocoder case] {args.out}: T={T} samples={wav.numel()} peak={abs(wav).max():.4f}')
+    for name, t in stages.items():
+        print('  stage', name, tuple(t.shape))
 
 
 if __name__ == '__main__':
