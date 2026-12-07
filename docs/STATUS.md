@@ -110,3 +110,25 @@ test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 瀵�
   3. Vulkan 精度收敛（DISABLE_COOPMAT2 / F32 matmul prec / 关键算子回退）与精度-性能曲线；
   4. cache-dit（默认关，需重扫参数）与 conditioner cache 复用；
   5. 端到端入口（duration→variance→acoustic，pitch 仅显示）与整体 bench；vocoder 仍属 M3，尚未实现。
+
+### M4 性能（第 2 轮：缩放与 f16 权重结论）
+- 大 T 缩放实测（acoustic，20 步，best of 2–3）：
+  | 帧数 | CPU 8t | Vulkan 2070 |
+  |---|---|---|
+  | 120 | 2485 ms | 286 ms |
+  | 600 | 11489 ms | 1113 ms |
+  按线性外推 20 s 音频（≈1722 帧）：Vulkan ≈3.2 s、CPU ≈33 s，**均未达 M4 目标**
+  （Vulkan e2e ≤2.0 s、CPU ≤18 s）。说明当前瓶颈不是图重建（已缓存）而是每步计算/提交方式。
+- **f16 权重模型**（`--dtype f16w`，acoustic 277→161 MB）：Vulkan 几乎无提速（120f 286→281 ms、
+  600f 1113→1104 ms），CPU 反而略慢（2485→2539 ms）。原因推测：激活仍为 F32，Vulkan matmul
+  未走 f16 计算路径 / f16→f32 转换开销抵消收益。结论：f16w 作为分发体积优化可保留，但不是 M4 提速手段。
+- 精度（Vulkan，f32 权重）：acoustic mel 0.0425（关 f16 后 0.0109）、pitch 0.0089、
+  variance ≈0.148（量程 76 的 0.2%）；f16 权重未进一步测（先解决速度与精度收敛路径）。
+- M4 下一轮优先项：
+  1. 每步计算效率：检查 Vulkan 实际走的 matmul shader（coopmat2/非 coopmat、f32/f16 accumulate），
+     对比 `GGML_VK_DISABLE_COOPMAT2`、`ggml_prec_set_acc(F32)` 等开关的精度/性能；
+  2. 把 20 步采样从“每步一次 graph_compute + host 往返”改为更少提交（单图循环或批量提交），
+     消除每步提交/同步开销（大 T 下 55 ms/step 与理论 ~5 ms/step 差距巨大）；
+  3. 算法加速：cache-dit（默认关、需重扫阈值/步数）、减少有效步数而不损质量；
+  4. CPU 路径：多线程扩展性、f32 matmul 调用开销、与 ggml 线程池 numactl/pinning 试验；
+  5. 补 M3 vocoder 后做真正的 20 s e2e 验收（当前 target 只能在 acoustic 单阶段上评估）。
