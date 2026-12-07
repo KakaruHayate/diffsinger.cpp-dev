@@ -1,6 +1,7 @@
 ﻿import numpy as np, torch, sys, os
-sys.path.insert(0, r'J:\diffsinger.cpp-dev\tools')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from make_lynxnet2_case import RefLynxNet2, load_sd
+from ds_paths import artifacts_dir, checkpoints_dir, weights_root, REPO_ROOT
 CASE = sys.argv[1]
 raw = open(os.path.join(CASE, 'in.bin'), 'rb').read()
 T = int(np.frombuffer(raw[4:8], dtype=np.int32)[0])

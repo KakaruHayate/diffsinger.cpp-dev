@@ -1,7 +1,7 @@
 # DiffSinger → ggml 推理引擎：调研报告
 
 > 目标仓库：<https://github.com/KakaruHayate/diffsinger.cpp-dev>（本轮为空仓，尚未落地代码）
-> 参考权重：`J:\MODEL1116\DiffSinger-merge-pr-333-mulaw\checkpoints`（基于 `KakaruHayate/DiffSinger` 分支 `merge/pr-333-mulaw`）
+> 参考权重：`<reference-weights>/checkpoints`（基于 `KakaruHayate/DiffSinger` 分支 `merge/pr-333-mulaw`）
 > 调研环境：Windows 10/11 x64，RTX 2070 8 GB（驱动 630.20），Xeon E5-2675 v3 16C/32T @1.8 GHz，32 GB RAM，Vulkan SDK 1.4.363.0，VS2019/VS2022，CMake 4.4.3
 > 本轮只做调研与方案，不写实现代码。
 
@@ -39,8 +39,8 @@
 
 | 项 | 结论 |
 |---|---|
-| 上游 | `openvpi/DiffSinger`。本地 `J:\DiffSinger-main` 的 **`merge/pr-333-mulaw` @ `51ec5a4`** 即第一基准：它 = 上游 `cb7869b`（#356） + 手工 merge 的 **PR #333**（`da0436e`） + RMVPE 去 torchaudio。上游 main 现 HEAD `17d8140`（#359）与 `cb7869b` 只差 1 个提交，**无模型/导出数值变化**；PR #333 上游仍 open（`merged:false`），fork 版与 PR head `f38b46f` 逐 blob 相同。 |
-| 参考权重 | `J:\MODEL1116\DiffSinger-merge-pr-333-mulaw\checkpoints`（acoustic 80000 步 / duration 46000 步 / variance 44000 步 / pc_nsf_hifigan_2025.02） |
+| 上游 | `openvpi/DiffSinger`。本地 `openvpi/DiffSinger (merge/pr-333-mulaw)` 的 **`merge/pr-333-mulaw` @ `51ec5a4`** 即第一基准：它 = 上游 `cb7869b`（#356） + 手工 merge 的 **PR #333**（`da0436e`） + RMVPE 去 torchaudio。上游 main 现 HEAD `17d8140`（#359）与 `cb7869b` 只差 1 个提交，**无模型/导出数值变化**；PR #333 上游仍 open（`merged:false`），fork 版与 PR head `f38b46f` 逐 blob 相同。 |
+| 参考权重 | `<reference-weights>/checkpoints`（acoustic 80000 步 / duration 46000 步 / variance 44000 步 / pc_nsf_hifigan_2025.02） |
 | 代码状态 | 参考权重对应 **committed HEAD `51ec5a4`**（训练/导出参考）；本地 7 个未提交文件是 **inpaint 推理/导出层扩展**（不改变训练与权重；`1115_acoustic` 与 `1115_acoustic_inpaint` 的 133 个具名权重逐字节相同，仅图结构 537→563 节点）。golden = `1115_*`（11-16 导出）；`1115_variance_inpaint`（11-28）是更晚实验变体，**不要当基线**。 |
 | 模型组合 | `lynxnet2` backbone（`softsign_glu`，k=31，acoustic 1024ch×6L）+ **attention 型 duration predictor**（滑窗半径 8、4 block、4 head、256 隐） + ConvNeXt shallow-diffusion aux decoder + reflow（T_start=0.4，**acoustic 默认 20 步、variance 10 步**，连续加速） |
 | 灵活项 | `use_mix_ln`（0/1，参考=**关闭**，`mix_ln_layer=[0,2]` 待用）、`use_stretch_embed`（参考=**开**，含 1 层 GRU）、`use_key_shift_embed`/`use_speed_embed`（参考=开）、`use_dual_timestep`（推理期无效）、`use_shallow_diffusion`、**variance 值域/clamp（直接存原值，不设 `voicing_domain` 字段）**、variance 多特征数 |
@@ -50,9 +50,9 @@
 | 部署拆分 | 与官方 exporter 的 `artifacts/<exp>/*.onnx` + `dsconfig.yaml` 语义一致（见 §3） |
 | 可变性 | 模型目录 + `model_config.json` 描述能力；引擎按配置选择图分支（不是按模型名硬编码） |
 
-> **注意 A**：本地 `J:\DiffSinger-main` 工作树有 7 个文件未提交改动（inpainting/opec 方向）。参考权重的 `artifacts/` 是 `std`（非 inpaint）导出，`1115_acoustic_inpaint/*` 另有一套。**首版以 std 为准，且不做 inpaint**（用户决定；接口不含 `ref_mel/inpaint_mask`）；pitch/variance 的 **retake 保留**（OpenUtau 编辑需要）。
+> **注意 A**：本地 `openvpi/DiffSinger (merge/pr-333-mulaw)` 工作树有 7 个文件未提交改动（inpainting/opec 方向）。参考权重的 `artifacts/` 是 `std`（非 inpaint）导出，`1115_acoustic_inpaint/*` 另有一套。**首版以 std 为准，且不做 inpaint**（用户决定；接口不含 `ref_mel/inpaint_mask`）；pitch/variance 的 **retake 保留**（OpenUtau 编辑需要）。
 >
-> **注意 B（集成前置风险）**：参考模型的 duration 是 `dur_type: rel`（ONNX 输入强制要 `word_div/word_dur`），但本地 OpenUtau 快照（`J:\github\OpenUtau-allinone4-pre`）的 `DiffSingerConfig.cs` **没有 `dur_type` 字段**、phonemizer 也不喂 `word_div/word_dur`；上游 OpenUtau master 已修复（会探测图输入）。集成前必须先升级 OpenUtau 或写 adapter 补这两个输入（详见 `_research/openutau_integration.md`）。
+> **注意 B（集成前置风险）**：参考模型的 duration 是 `dur_type: rel`（ONNX 输入强制要 `word_div/word_dur`），但本地 OpenUtau 快照（`OpenUtau (all-in-one build)`）的 `DiffSingerConfig.cs` **没有 `dur_type` 字段**、phonemizer 也不喂 `word_div/word_dur`；上游 OpenUtau master 已修复（会探测图输入）。集成前必须先升级 OpenUtau 或写 adapter 补这两个输入（详见 `_research/openutau_integration.md`）。
 
 ### 1.2 为什么“定版”可以很窄
 
@@ -86,14 +86,14 @@ ONNX 部署图已经把“模型到底怎么跑”编码成了 4 个阶段的固
 
 ### 2.2 官方 ONNX 产物（已存在，可直接当“参考实现/金标准”）
 
-`J:\MODEL1116\DiffSinger-merge-pr-333-mulaw\artifacts\`：
+`<reference-weights>/artifacts\`：
 
 | 目录 | 文件 | 大小 | 节点数 | 用途 |
 |---|---|---:|---:|---|
 | `1115_acoustic` | `1115_acoustic.onnx` | 286 MB | 537（含 Loop body 156） | fs2+aux+reflow 全链，输入含 `depth/steps` |
 | `1115_duration` | `.linguistic.onnx` / `.dur.onnx` / `.variance.onnx` | 60/13/24 MB | 330/313/86 | duration 阶段 |
 | `1115_variance` | `.linguistic.onnx` / `.pitch.onnx` / `.variance.onnx` | 60/51/24 MB | 306/406/86 | variance 阶段 |
-| `pc_nsf_hifigan_...`（`J:\GGML-GAME\pc-nsf-hifigan-benchmark\bin\nsf_hifigan.onnx`） | 56.6 MB | 272 | 声码器 |
+| `pc_nsf_hifigan_...`（`GAME_GGML benchmark vocoder ONNX`） | 56.6 MB | 272 | 声码器 |
 
 每个目录都有 `dsconfig.yaml`（部署契约，OpenUtau 读它）和 `*.emb`（说话人 mix embedding，f32 `[1,1,384]`）。
 
@@ -330,7 +330,7 @@ ONNX exporter 已经把 `conditioner_projection`（`Conv1d(384→1024,k1)`）提
 
 ## 7. 声码器专项（以 `gsv.cpp` 为准；GAME_GGML/pc-nsf 旧研究已过时）
 
-> 用户指示：声码器看 `gsv.cpp` 的参考，GAME_GGML 之前的研究过时了。因此本节以 `J:\GPT-SoVITS\gsv.cpp`（本地完整源码，含 `src/gsv_vocoder_ggml.cpp`、`tools/export_gguf/export_vocoder_gguf.py`、`patches/0001-ggml-audio-patch-port-on-llamacpp.patch`）为第一依据；GAME_GGML 的 `pc-nsf-hifigan` 只保留“K≥3、f32 纪律、工程纪律”等历史教训，不再作为实现方案来源。
+> 用户指示：声码器看 `gsv.cpp` 的参考，GAME_GGML 之前的研究过时了。因此本节以 `KakaruHayate/gsv.cpp`（本地完整源码，含 `src/gsv_vocoder_ggml.cpp`、`tools/export_gguf/export_vocoder_gguf.py`、`patches/0001-ggml-audio-patch-port-on-llamacpp.patch`）为第一依据；GAME_GGML 的 `pc-nsf-hifigan` 只保留“K≥3、f32 纪律、工程纪律”等历史教训，不再作为实现方案来源。
 
 ### 7.1 gsv.cpp 的声码器实现（直接作为蓝本）
 
@@ -442,21 +442,21 @@ ONNX exporter 已经把 `conditioner_projection`（`Conv1d(384→1024,k1)`）提
 
 | 来源 | 可复用内容 | 用途 |
 |---|---|---|
-| **`KakaruHayate/gsv.cpp`**（本地 `J:\GPT-SoVITS\gsv.cpp`） | **llama.cpp ggml 栈 + 单枚 334 KB 总补丁**（learned/qvac/GRU/融合 ops、Vulkan conv_direct_1d + pipeline cache、grouped convT）；**声码器实现**（subpixel M=3、`conv_direct_1d_fused`、epilogue 融合、gallocr + 单后端）；GGUF 导出/加载范式；`docs/build.zh.md` 构建配方 | **声码器与 ggml 栈的第一蓝本** |
+| **`KakaruHayate/gsv.cpp`**（本地 `KakaruHayate/gsv.cpp`） | **llama.cpp ggml 栈 + 单枚 334 KB 总补丁**（learned/qvac/GRU/融合 ops、Vulkan conv_direct_1d + pipeline cache、grouped convT）；**声码器实现**（subpixel M=3、`conv_direct_1d_fused`、epilogue 融合、gallocr + 单后端）；GGUF 导出/加载范式；`docs/build.zh.md` 构建配方 | **声码器与 ggml 栈的第一蓝本** |
 | `KakaruHayate/ggml-audio-patch` | 旧 5 补丁（内容已被 gsv 总补丁覆盖） | 历史/对照 |
 | `KakaruHayate/pc-nsf-hifigan.cpp`（GAME_GGML 前作，**已过时**） | 仅保留：K≥3 shader 前提、f32 精度纪律、fused conv CPU 收益、工程纪律 | 历史教训 |
 | `KakaruHayate/game.cpp`（GAME_GGML，**已过时**） | 仅参考：PIMPL C++ API、GGUF I/O、CLI+测试组织、补丁幂等 | 工程组织参考 |
 | `KakaruHayate/libmininsf` | mini-NSF 的 C 实现（MPL-2.0：可独立链接+保留许可，或按算法重写；前作实测源端误差在合同内） | 宿主侧 fastsinegen |
 | `0xShug0/audio.cpp`、`nyosegawa/speech.cpp`、`Zabis13/ggmlR`、`mmwillet/TTS.cpp` | im2col/convT/rel_pos/scatter/GRU 等算子来源（已吸收进 gsv 补丁） | 补丁谱系 |
 | `vipshop/cache-dit` | 扩散步间缓存思路（gsv.cpp 在 DiT 上已有 DBCache 实践：26.6% 命中、总时降 12%） | M6 实验，不作为首版承诺 |
-| **OpenUtau**（本地 `J:\github\OpenUtau-*`、上游 master） | DiffSinger renderer 契约、曲线语义、ONNX 调用路径、缓存失效、部署目录（`F:\OpenUTAU\Singers\YousaV1.65c`） | 集成设计（见 `_research/openutau_integration.md`） |
+| **OpenUtau**（本地 `OpenUtau`、上游 master） | DiffSinger renderer 契约、曲线语义、ONNX 调用路径、缓存失效、部署目录（`<OpenUtau singer dir>`） | 集成设计（见 `_research/openutau_integration.md`） |
 
 > 许可证：用户已明确“参考基本都是本人项目”，因此不作为方案约束；只需保留第三方（llama.cpp、pocketfft 等）的 NOTICE/来源。DiffSinger 权重许可由发布者自行决定。
 >
 > 对任务书前提的更正（并行调研实测）：
 > 1. **`ggml-audio-patch` 不含 ConvNeXt 算子**；ConvNeXt 用 conv+Linear+LN 自行组块（结构见 §3.2）。
 > 2. **`libmininsf` 是 MPL-2.0**；mini-NSF 的谐波激励按上游 `models.py::fastsinegen` 自己写（约 40 行，逐位可对）。
-> 3. 本机 `J:\GGML-GAME\.repo_review\` 多数是空壳；可读源码在 `_pcnsf_fix\repo\`、`_audit\audio-patch\`、`_audit\ggml-upstream\`。**gsv.cpp 本地仓库是完整的**（含 llama.cpp 子目录与补丁）。
+> 3. 本机 `GAME_GGML benchmark assets\.repo_review\` 多数是空壳；可读源码在 `_pcnsf_fix\repo\`、`_audit\audio-patch\`、`_audit\ggml-upstream\`。**gsv.cpp 本地仓库是完整的**（含 llama.cpp 子目录与补丁）。
 > 4. 本机 OpenUtau 快照（`OpenUtau-allinone4-pre`）的 4 个变体 DiffSinger 实现一致，但**不支持 `dur_type: rel`**（上游 master 已修）；集成时要先升级或写 adapter。
 
 ---

@@ -1,4 +1,5 @@
 import numpy as np, torch, torch.nn.functional as F, os, sys
+from ds_paths import checkpoints_dir
 
 # Torch reference for the pitch stage INCLUDING retake inpainting (deployment source semantics).
 # ONNX artifacts do not contain the inpaint branch, so this reference is used for keep frames.
@@ -27,7 +28,7 @@ cond = np.fromfile(os.path.join(CASE, 'ref_pitch_cond.bin'), dtype=np.float32).r
 base = np.fromfile(os.path.join(CASE, 'ref_base_pitch.bin'), dtype=np.float32)
 
 sd = {k[len('model.'):]: v.float() for k, v in
-      torch.load(r'J:\MODEL1116\DiffSinger-merge-pr-333-mulaw\checkpoints\1115_variance\model_ckpt_steps_44000.ckpt',
+      torch.load(os.path.join(checkpoints_dir("1115_variance"), "model_ckpt_steps_44000.ckpt"),
                  map_location='cpu', weights_only=False)['state_dict'].items()}
 P = 'pitch_predictor.velocity_fn.'
 

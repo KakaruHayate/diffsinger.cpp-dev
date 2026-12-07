@@ -1,8 +1,9 @@
 ﻿import numpy as np, torch, torch.nn.functional as F, os, sys
-sys.path.insert(0, r'J:\diffsinger.cpp-dev\tools')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from make_lynxnet2_case import RefLynxNet2, load_sd  # noqa: E402
+from ds_paths import artifacts_dir, checkpoints_dir, weights_root, REPO_ROOT
 
-CASE = r'J:\diffsinger.cpp-dev\testdata\lynx2_acoustic'
+CASE = os.path.join(REPO_ROOT, "testdata", "lynx2_acoustic")
 PREFIX, KIND, IN_DIMS, CHANNELS = 'diffusion.velocity_fn', 'acoustic', 128, 1024
 raw = open(os.path.join(CASE, 'in.bin'), 'rb').read()
 T = np.frombuffer(raw[:4], dtype=np.int32)[0]

@@ -119,7 +119,7 @@ epilogue）；CPU 侧则已从 12.8 s 降到 6.6 s，剩余为 direct-conv 内�
   permute+cont 拷贝和 mask 展开，收益预计为负；建议等 encoder 序列变长/变热后再做。
 
 ### mix-ln 下采样 + adaLN
-- 参考的 `F:\OpenUTAU\Singers\yousaV1.56b\1225_lianyu.onnx` 是**纯 acoustic ONNX**
+- 参考的 `<OpenUtau singer dir>/1225_lianyu.onnx` 是**纯 acoustic ONNX**
   （inputs: tokens/durations/f0/breathiness/voicing/tension/gender/velocity(+spk)，output: mel，689 nodes），
   图中**没有 mix/ada 命名的节点**，无法作为 mix_ln/adaLN 的结构参考。
 - 本 checkpoint（1115_acoustic）`use_mix_ln: false`，不包含该分支；上游实现见

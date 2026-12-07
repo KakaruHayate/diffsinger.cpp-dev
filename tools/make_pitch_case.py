@@ -16,8 +16,9 @@ import numpy as np
 import onnx
 import onnxruntime as ort
 from onnx import helper, numpy_helper, TensorProto
+from ds_paths import artifacts_dir, checkpoints_dir, weights_root, REPO_ROOT
 
-ART = r'J:\MODEL1116\DiffSinger-merge-pr-333-mulaw\artifacts\1115_variance'
+ART = artifacts_dir("1115_variance")
 
 
 def spread(total, n, rng, lo=1, hi=8):

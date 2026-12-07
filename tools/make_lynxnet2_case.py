@@ -18,10 +18,11 @@ import os
 import numpy as np
 import torch
 import torch.nn.functional as F
+from ds_paths import artifacts_dir, checkpoints_dir, weights_root, REPO_ROOT
 
 
 def load_sd(kind):
-    root = r'J:\MODEL1116\DiffSinger-merge-pr-333-mulaw\checkpoints'
+    root = checkpoints_dir()
     name = {'variance': '1115_variance/model_ckpt_steps_44000.ckpt',
             'acoustic': '1115_acoustic/model_ckpt_steps_80000.ckpt'}[kind]
     ck = torch.load(os.path.join(root, name), map_location='cpu', weights_only=False)

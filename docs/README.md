@@ -1,36 +1,44 @@
-# DiffSinger → ggml 推理引擎：文档索引
-
-目标仓库：<https://github.com/KakaruHayate/diffsinger.cpp-dev>。调研轮产出见下；**实现进度见 [STATUS.md](STATUS.md)**（M0 骨架 + M1 duration 阶段已对拍通过）。
-
-## 主文档
-
-| 文档 | 内容 | 适合读者 |
+﻿# DiffSinger 鈫?ggml 鎺ㄧ悊寮曟搸锛氭枃妗ｇ储寮?
+鐩爣浠撳簱锛?https://github.com/KakaruHayate/diffsinger.cpp-dev>銆傝皟鐮旇疆浜у嚭瑙佷笅锛?*瀹炵幇杩涘害瑙?[STATUS.md](STATUS.md)**锛圡0 楠ㄦ灦 + M1 duration 闃舵宸插鎷嶉€氳繃锛夈€?
+## 涓绘枃妗?
+| 鏂囨。 | 鍐呭 | 閫傚悎璇昏€?|
 |---|---|---|
-| [STATUS.md](STATUS.md) | 实现状态：已完成模块、ONNX 对拍结果、GGUF 打包清单、未完成项与下一步 | 实现者 / 协作者 |
-| [RESEARCH_REPORT.md](RESEARCH_REPORT.md) | 调研报告：定版、模型清单、逐阶段图/算力/ONNX 实测基线、精度合同、加速机制、声码器（gsv.cpp 蓝本）、ggml 栈与算子缺口、参考项目、风险、待确认问题 | 决策者 / 全体 |
-| [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) | 实现方案：目标验收、工程结构、逐阶段图设计、权重转换、精度/加速/缓存、运行时、API/OpenUtau、测试、里程碑（M0–M6）、风险回退 | 实现者 |
-| [GGUF_FORMAT.md](GGUF_FORMAT.md) | 模型封装规格 v2：模块化 GGUF（linguistic/dur/pitch/variance/acoustic/vocoder + manifest 1-to-many）、`model_config.json`（类 HF config，含 variance ranges/rope_theta/flags）、张量命名/布局、ConvTranspose→subpixel、dtype 与校验 | 实现者 / 模型转换 |
+| [STATUS.md](STATUS.md) | 瀹炵幇鐘舵€侊細宸插畬鎴愭ā鍧椼€丱NNX 瀵规媿缁撴灉銆丟GUF 鎵撳寘娓呭崟銆佹湭瀹屾垚椤逛笌涓嬩竴姝?| 瀹炵幇鑰?/ 鍗忎綔鑰?|
+| [RESEARCH_REPORT.md](RESEARCH_REPORT.md) | 璋冪爺鎶ュ憡锛氬畾鐗堛€佹ā鍨嬫竻鍗曘€侀€愰樁娈靛浘/绠楀姏/ONNX 瀹炴祴鍩虹嚎銆佺簿搴﹀悎鍚屻€佸姞閫熸満鍒躲€佸０鐮佸櫒锛坓sv.cpp 钃濇湰锛夈€乬gml 鏍堜笌绠楀瓙缂哄彛銆佸弬鑰冮」鐩€侀闄┿€佸緟纭闂 | 鍐崇瓥鑰?/ 鍏ㄤ綋 |
+| [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) | 瀹炵幇鏂规锛氱洰鏍囬獙鏀躲€佸伐绋嬬粨鏋勩€侀€愰樁娈靛浘璁捐銆佹潈閲嶈浆鎹€佺簿搴?鍔犻€?缂撳瓨銆佽繍琛屾椂銆丄PI/OpenUtau銆佹祴璇曘€侀噷绋嬬锛圡0鈥揗6锛夈€侀闄╁洖閫€ | 瀹炵幇鑰?|
+| [GGUF_FORMAT.md](GGUF_FORMAT.md) | 妯″瀷灏佽瑙勬牸 v2锛氭ā鍧楀寲 GGUF锛坙inguistic/dur/pitch/variance/acoustic/vocoder + manifest 1-to-many锛夈€乣model_config.json`锛堢被 HF config锛屽惈 variance ranges/rope_theta/flags锛夈€佸紶閲忓懡鍚?甯冨眬銆丆onvTranspose鈫抯ubpixel銆乨type 涓庢牎楠?| 瀹炵幇鑰?/ 妯″瀷杞崲 |
 
-## 原始调研产物（`_research/`）
-
-| 文件 | 说明 |
+## 鍘熷璋冪爺浜х墿锛坄_research/`锛?
+| 鏂囦欢 | 璇存槑 |
 |---|---|
-| `vocoder_lessons.md` | 前作 NSF-HiFiGAN ggml 的血泪教训（**历史参考**；声码器实现以 gsv.cpp 为准） |
-| `prior_art.md` | 参考项目横向调研（gsv.cpp / audio.cpp / ggmlR / TTS.cpp / game.cpp 等，含许可证） |
-| `openutau_integration.md` | OpenUtau DiffSinger renderer 契约、ONNX 调用路径、C ABI 草案、模型包映射 |
-| `upstream_verify.md` | 上游定版核对：PR #333 mu-law、`dur_type: rel`、checkpoint↔代码状态、兼容矩阵 |
-| `ggml_ops_matrix.md` | ggml 算子/后端覆盖矩阵（本轮并行调研，见文件） |
-| `bench_ort3.py` / `ort_baseline.json` / `bench_acoustic_steps.py` | 本机 ONNX Runtime CPU/DML 分阶段基线（含 acoustic 10/20 步） |
-| `rr_check.py` | 验证 `dur_type: rel` 下 RhythmRegulator 重归一化是否冗余（结论：只需整数化） |
-| `flops_model.py` | 解析算力模型（GMAC/20 s） |
-| `inspect_*.py` / `ckpt_shapes.json` / `inventory.py` | ONNX 图/权重结构核对脚本与数据 |
+| `vocoder_lessons.md` | 鍓嶄綔 NSF-HiFiGAN ggml 鐨勮娉暀璁紙**鍘嗗彶鍙傝€?*锛涘０鐮佸櫒瀹炵幇浠?gsv.cpp 涓哄噯锛?|
+| `prior_art.md` | 鍙傝€冮」鐩í鍚戣皟鐮旓紙gsv.cpp / audio.cpp / ggmlR / TTS.cpp / game.cpp 绛夛紝鍚鍙瘉锛?|
+| `openutau_integration.md` | OpenUtau DiffSinger renderer 濂戠害銆丱NNX 璋冪敤璺緞銆丆 ABI 鑽夋銆佹ā鍨嬪寘鏄犲皠 |
+| `upstream_verify.md` | 涓婃父瀹氱増鏍稿锛歅R #333 mu-law銆乣dur_type: rel`銆乧heckpoint鈫斾唬鐮佺姸鎬併€佸吋瀹圭煩闃?|
+| `ggml_ops_matrix.md` | ggml 绠楀瓙/鍚庣瑕嗙洊鐭╅樀锛堟湰杞苟琛岃皟鐮旓紝瑙佹枃浠讹級 |
+| `bench_ort3.py` / `ort_baseline.json` / `bench_acoustic_steps.py` | 鏈満 ONNX Runtime CPU/DML 鍒嗛樁娈靛熀绾匡紙鍚?acoustic 10/20 姝ワ級 |
+| `rr_check.py` | 楠岃瘉 `dur_type: rel` 涓?RhythmRegulator 閲嶅綊涓€鍖栨槸鍚﹀啑浣欙紙缁撹锛氬彧闇€鏁存暟鍖栵級 |
+| `flops_model.py` | 瑙ｆ瀽绠楀姏妯″瀷锛圙MAC/20 s锛?|
+| `inspect_*.py` / `ckpt_shapes.json` / `inventory.py` | ONNX 鍥?鏉冮噸缁撴瀯鏍稿鑴氭湰涓庢暟鎹?|
 
-## 关键结论速览
+## 鍏抽敭缁撹閫熻
 
-1. 参考权重 = `merge/pr-333-mulaw @ 51ec5a4` + MODEL1116 checkpoints；官方 `artifacts/` 已给出 4 阶段 ONNX 拆分，引擎按此建模；配置用 **`model_config.json`（类 HF config）**，权重按 **linguistic/dur/pitch/variance/acoustic/vocoder 模块化 GGUF** 组织（支持 1-to-many）。
-2. 本机 ONNX 基线（20 s 音频，acoustic 默认 20 步、其它 10 步）：DML ≈ 1.32 s（acoustic 693 / variance 326 / vocoder 272 / duration 30 ms），CPU ≈ 18.1 s。
-3. ggml 栈跟随 **gsv.cpp**：llama.cpp @ `f0c41e0` + 334 KB 总补丁（含 GRU、CONV_DIRECT_1D、LAYERNORM_AFFINE 等）；声码器 = subpixel M=3 + `conv_direct_1d_fused`，gsv 实测 3.4 s 音频 **68 ms**（ONNX 114 ms）。
-4. 精度：**仅声码器 f32 红线**；**非声码器默认 f16 权重 + f32 计算**（P1），f16 激活/q8/q4/coopmat2 只做实验（训练 16-mixed + Triton fp16 kernel）。
-5. 加速：20 步单图展开、conditioner cache、GRU Vulkan、SoftSignGLU 融合、pipeline cache；**cache-dit 默认关，参数需针对 LynxNet2 重扫**；噪声由引擎 seed 管理。
-6. 实现按大模块分步（fs2 encoder → duration → stretch/GRU → LYNXNet2 → ConvNeXt → reflow → variance → acoustic → vocoder），每步独立对拍。
-7. 验收建议：Vulkan 端到端 ≤ 2.0 s（冲刺 1.5 s；cache-dit 可选开启后 ≤1.2 s）、CPU ≤ 18 s；声码器 Vulkan ≤ 450 ms。macOS 走 Vulkan(MoltenVK)，本期不做 Metal。
+1. 鍙傝€冩潈閲?= `merge/pr-333-mulaw @ 51ec5a4` + MODEL1116 checkpoints锛涘畼鏂?`artifacts/` 宸茬粰鍑?4 闃舵 ONNX 鎷嗗垎锛屽紩鎿庢寜姝ゅ缓妯★紱閰嶇疆鐢?**`model_config.json`锛堢被 HF config锛?*锛屾潈閲嶆寜 **linguistic/dur/pitch/variance/acoustic/vocoder 妯″潡鍖?GGUF** 缁勭粐锛堟敮鎸?1-to-many锛夈€?2. 鏈満 ONNX 鍩虹嚎锛?0 s 闊抽锛宎coustic 榛樿 20 姝ャ€佸叾瀹?10 姝ワ級锛欴ML 鈮?1.32 s锛坅coustic 693 / variance 326 / vocoder 272 / duration 30 ms锛夛紝CPU 鈮?18.1 s銆?3. ggml 鏍堣窡闅?**gsv.cpp**锛歭lama.cpp @ `f0c41e0` + 334 KB 鎬昏ˉ涓侊紙鍚?GRU銆丆ONV_DIRECT_1D銆丩AYERNORM_AFFINE 绛夛級锛涘０鐮佸櫒 = subpixel M=3 + `conv_direct_1d_fused`锛実sv 瀹炴祴 3.4 s 闊抽 **68 ms**锛圤NNX 114 ms锛夈€?4. 绮惧害锛?*浠呭０鐮佸櫒 f32 绾㈢嚎**锛?*闈炲０鐮佸櫒榛樿 f16 鏉冮噸 + f32 璁＄畻**锛圥1锛夛紝f16 婵€娲?q8/q4/coopmat2 鍙仛瀹為獙锛堣缁?16-mixed + Triton fp16 kernel锛夈€?5. 鍔犻€燂細20 姝ュ崟鍥惧睍寮€銆乧onditioner cache銆丟RU Vulkan銆丼oftSignGLU 铻嶅悎銆乸ipeline cache锛?*cache-dit 榛樿鍏筹紝鍙傛暟闇€閽堝 LynxNet2 閲嶆壂**锛涘櫔澹扮敱寮曟搸 seed 绠＄悊銆?6. 瀹炵幇鎸夊ぇ妯″潡鍒嗘锛坒s2 encoder 鈫?duration 鈫?stretch/GRU 鈫?LYNXNet2 鈫?ConvNeXt 鈫?reflow 鈫?variance 鈫?acoustic 鈫?vocoder锛夛紝姣忔鐙珛瀵规媿銆?7. 楠屾敹寤鸿锛歏ulkan 绔埌绔?鈮?2.0 s锛堝啿鍒?1.5 s锛沜ache-dit 鍙€夊紑鍚悗 鈮?.2 s锛夈€丆PU 鈮?18 s锛涘０鐮佸櫒 Vulkan 鈮?450 ms銆俶acOS 璧?Vulkan(MoltenVK)锛屾湰鏈熶笉鍋?Metal銆?
+
+## 本地依赖配置（仓库不含权重与本地路径）
+
+仓库只提交源码；参考权重、llama.cpp 源码树和测试数据都通过环境变量/CMake 变量指定：
+
+```powershell
+# 1) 打补丁的 llama.cpp + ggml 源码树（configure 前设置，或用 -DDIFFSINGER_LLAMA_DIR=...）
+$env:DS_LLAMA_DIR = "<path-to-llama.cpp-with-ggml-audio-patch>"
+
+# 2) 参考权重包根目录（含 checkpoints/ 与 artifacts/），Python 工具链使用
+$env:DS_WEIGHTS_DIR = "<path-to-reference-weights>"
+
+# 3) 可选：外部 mix-ln ONNX（仅结构分析脚本用）
+$env:DS_MIXLN_ONNX = "<path-to-mixln-onnx>"
+```
+
+`tools/ds_paths.py` 统一解析这些位置；全部 Python 工具（`convert_*.py`、`make_*_case.py`、
+`bench_*.py`、`ref_*.py`）在缺少 `DS_WEIGHTS_DIR` 时会给出明确报错，不再内置本机绝对路径。

@@ -10,8 +10,9 @@ import sys
 
 import numpy as np
 import onnxruntime as ort
+from ds_paths import artifacts_dir
 
-ART_AC = r'J:\MODEL1116\DiffSinger-merge-pr-333-mulaw\artifacts\1115_acoustic\1115_acoustic.onnx'
+ART_AC = os.path.join(artifacts_dir("1115_acoustic"), "1115_acoustic.onnx")
 
 
 def run_case(T, frames, prof_prefix):

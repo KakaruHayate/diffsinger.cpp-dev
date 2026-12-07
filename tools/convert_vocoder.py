@@ -15,8 +15,9 @@ import sys
 
 import numpy as np
 import torch
+from ds_paths import artifacts_dir, checkpoints_dir, weights_root, REPO_ROOT
 
-WEIGHTS = r'J:\MODEL1116\DiffSinger-merge-pr-333-mulaw'
+WEIGHTS = weights_root()
 VOC_DIR = os.path.join(WEIGHTS, 'checkpoints', 'pc_nsf_hifigan_44.1k_hop512_128bin_2025.02')
 
 

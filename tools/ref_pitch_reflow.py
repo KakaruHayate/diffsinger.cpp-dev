@@ -1,8 +1,9 @@
 ﻿import numpy as np, torch, os, sys
-sys.path.insert(0, r'J:\diffsinger.cpp-dev\tools')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from make_lynxnet2_case import RefLynxNet2, load_sd
+from ds_paths import artifacts_dir, checkpoints_dir, weights_root, REPO_ROOT
 
-CASE = sys.argv[1] if len(sys.argv) > 1 else r'J:\diffsinger.cpp-dev\testdata\pitch0'
+CASE = sys.argv[1] if len(sys.argv) > 1 else os.path.join(REPO_ROOT, "testdata", "pitch0")
 raw = open(os.path.join(CASE, 'in.bin'), 'rb').read()
 off = 0
 def i32():

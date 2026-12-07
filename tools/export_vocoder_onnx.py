@@ -11,8 +11,9 @@ import os
 import sys
 
 import torch
+from ds_paths import artifacts_dir, checkpoints_dir, weights_root, REPO_ROOT
 
-WEIGHTS = r'J:\MODEL1116\DiffSinger-merge-pr-333-mulaw'
+WEIGHTS = weights_root()
 
 
 def main():

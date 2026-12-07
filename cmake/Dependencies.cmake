@@ -7,7 +7,13 @@
 #
 # The ggml tree must contain the gsv.cpp audio patch (conv1d / conv_direct_1d / GRU ...).
 
-set(DIFFSINGER_LLAMA_DIR "J:/GPT-SoVITS/gsv.cpp/llama.cpp" CACHE PATH "llama.cpp source tree (patched)")
+# llama.cpp + ggml source tree patched for this project (Vulkan/audio ops).
+# Configure with -DDIFFSINGER_LLAMA_DIR=... or export DS_LLAMA_DIR before configuring.
+if(DEFINED ENV{DS_LLAMA_DIR})
+    set(DIFFSINGER_LLAMA_DIR "$ENV{DS_LLAMA_DIR}" CACHE PATH "llama.cpp source tree (patched)")
+else()
+    set(DIFFSINGER_LLAMA_DIR "${CMAKE_SOURCE_DIR}/third_party/llama.cpp" CACHE PATH "llama.cpp source tree (patched)")
+endif()
 set(DIFFSINGER_GGML_LIB_DIR "${DIFFSINGER_LLAMA_DIR}/build-vk-rel" CACHE PATH "llama.cpp build tree with ggml libs (empty = build as subproject)")
 
 if(NOT EXISTS "${DIFFSINGER_LLAMA_DIR}/ggml/include/ggml.h")

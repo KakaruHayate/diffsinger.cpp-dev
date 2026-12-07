@@ -93,7 +93,7 @@ diffsinger.cpp/
 ```
 
 > 工程骨架以 **gsv.cpp** 为主参考：`CMakeLists`（llama.cpp 作为 subproject/预编译库、按设备选择、CLI+server）、`src/gsv_*`（PIMPL 模块划分）、`tools/export_gguf`（GGUF 导出）、`tools/gsv_server`（常驻进程/请求调度）、`docs/build.zh.md`（构建配方）。`game.cpp` 只借鉴 PIMPL C++ API / GGUF I/O / 测试组织（其 ggml 栈已过时）。
-> 声码器/补丁的权威源码：`J:\GPT-SoVITS\gsv.cpp`（完整仓库，含 `llama.cpp/`、`patches/`、`src/gsv_vocoder_ggml.cpp`、`tools/export_gguf/export_vocoder_gguf.py`）；旧 GAME_GGML 资产（`_pcnsf_fix\repo\`、`_audit\audio-patch\`、`_audit\ggml-upstream\`）只作历史对照。
+> 声码器/补丁的权威源码：`KakaruHayate/gsv.cpp`（完整仓库，含 `llama.cpp/`、`patches/`、`src/gsv_vocoder_ggml.cpp`、`tools/export_gguf/export_vocoder_gguf.py`）；旧 GAME_GGML 资产（`_pcnsf_fix\repo\`、`_audit\audio-patch\`、`_audit\ggml-upstream\`）只作历史对照。
 > 许可证：参考项目基本为本人项目，不作为方案约束；保留第三方（llama.cpp、pocketfft 等）NOTICE/来源即可。
 
 ### 2.2 运行时层次
@@ -284,7 +284,7 @@ x = conv_post(16→1,k7)                 # 折进 mean(1/3)+leaky(0.01)，slope<
 ```
 conda env diffsinger
   python tools/convert_ckpt_to_gguf.py \
-     --exp-dir J:\MODEL1116\...\checkpoints\1115_acoustic \
+     --exp-dir <reference-weights>/checkpoints/1115_acoustic \
      --out models/1115/acoustic.gguf [--dtype f16w(default)|f32|f16a|q8w]
 ```
 - 复用上游 `deployment` 模型类构造 + `load_ckpt`：正确处理 `prefix_in_ckpt='model'`、`weight_norm`、`frozen_*` buffer，得到与 exporter 相同的参数语义。
@@ -571,7 +571,7 @@ diffsinger-cli serve   --model <dir> [--backend ...]   # stdin/stdout JSON-Lines
 - **cache-dit A/B（默认关）**：开启/关闭的 mel 差异、听感、实际步数/耗时统计；针对 LynxNet2 扫描 `Fn/threshold/warmup`（不照搬 DiT 参数）。
 - **精度矩阵**：P0（f32）对拍 → **P1（f16 默认）验收**；P2–P4 只做实验记录（声码器只跑 P0）。
 - **噪声确定性**：同 seed 两次运行输出逐位一致；不同 seed 产生不同噪声但统计一致；`--noise-file` 注入与参考一致。
-- **OpenUtau roundtrip**：用真实歌手目录（`F:\OpenUTAU\Singers\YousaV1.65c`）跑一遍 adapter → 引擎 → wav；校验缓存键（backend/模型版本不同不会误命中）。
+- **OpenUtau roundtrip**：用真实歌手目录（`<OpenUtau singer dir>`）跑一遍 adapter → 引擎 → wav；校验缓存键（backend/模型版本不同不会误命中）。
 
 ### 9.4 性能基准
 

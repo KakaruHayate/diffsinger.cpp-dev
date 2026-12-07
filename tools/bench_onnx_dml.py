@@ -13,11 +13,12 @@ import time
 
 import numpy as np
 import onnxruntime as ort
+from ds_paths import artifacts_dir, checkpoints_dir, weights_root, REPO_ROOT
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ART_DUR = r'J:\MODEL1116\DiffSinger-merge-pr-333-mulaw\artifacts\1115_duration'
-ART_VAR = r'J:\MODEL1116\DiffSinger-merge-pr-333-mulaw\artifacts\1115_variance'
-ART_AC = r'J:\MODEL1116\DiffSinger-merge-pr-333-mulaw\artifacts\1115_acoustic'
+ART_DUR = artifacts_dir("1115_duration")
+ART_VAR = artifacts_dir("1115_variance")
+ART_AC = artifacts_dir("1115_acoustic")
 
 
 def read_render_case(path):
