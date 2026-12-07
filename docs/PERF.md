@@ -19,6 +19,45 @@ dwconv 单算子 im2col（F16 im2col 精度导致对拍失败）、帧数对齐�
 - vocoder **548 ms**（快档，init ~900 ms）/ 689 ms（严格 f32 档）
 - **e2e = 1247 + 548 ≈ 1795 ms**（≤2.0 s）；cache-dit 档 **886 + 548 ≈ 1434 ms**
 
+## 第 22 轮：mix-ln ONNX 结构确认（yousa 1225_lianyu.onnx）
+
+之前按节点名搜索漏掉了它——图里 mix-ln 是**手动展开的**（没有 ONNX `LayerNormalization` 节点）。
+逐节点追踪 `spk_embed` 后确认：
+
+- 输入 `spk_embed` 形状 **[1, n_frames(mel), 384]**（mel 级，不是 phoneme 级）。
+- `uniform_attention_pooling`：`/fs2/Div_output_0` 是归一化后的 phoneme→mel 注意力权重，
+  `/fs2/MatMul(weights, spk_embed)` 得到 **phoneme 级 pooled spk embedding** `[1, T_ph, 384]`
+  （对应上游 `acoustic_encoder.uniform_attention_pooling`，用 durations 构造 0/1 mask 再按 sum 归一化）。
+- `condition += spk_embed` 在 mel 级完成（`/fs2/Add_11`），与我们的 acoustic condition 一致。
+- **mix_ln 层 = encoder 的 layer 0 和 layer 2**（`mix_ln_layer: [0, 2]`），每层 layer_norm1 与 layer_norm2
+  都是 `Mixed_LayerNorm`：
+  - LN 本体无 affine（ReduceMean/Sub/Pow/ReduceMean/Add(eps)/Sqrt/Div 展开）；
+  - `affine = Linear(384 → 768)`：`layer_norm{1,2}.affine.weight` 形状 **(384, 768)**，
+    `layer_norm{1,2}.affine.bias` 长度 768（初值前 384=0 即 betas、后 384=1 即 gammas）；
+  - 输入是 pooled spk embedding，`affine(pooled_spk)` 后 `Split` 成 `betas`(前 C) / `gammas`(后 C)，
+    最后 `y = gammas * LN(x) + betas`（图里 `Mul_output_0` + `Split_output_0` → `Add_1`）。
+- layer 1/3 仍是普通 LN（带静态 weight/bias）；`/fs2/encoder/layer_norm` 为普通 LN。
+
+实现口径（供下一步编码）：
+1. 转换器：mix_ln 模型额外导出 `layer_norm{1,2}.affine.weight/bias`；LN 本体只留 eps；
+2. 图：`x_norm = ggml_norm(x, 1e-5)`；`a = affine(pooled_spk)` → view 出 beta/gamma；
+   `y = x_norm * gamma + beta`（2 op）；pooled spk 可在 host 用 `uniform_attention_pooling` 算好喂入；
+3. 配置：`use_mix_ln` + `mix_ln_layer` 已由转换器写入 model_config（当前 1115 模型为 false）。
+
+### flash-attn / fused RoPE 实测计划（待做）
+- 本 fork 有 `ggml_flash_attn_ext` 及 Vulkan 实现；我们的 encoder attention 需要：
+  q/k/v 由 `in_proj` 输出 `[3C,T]` 重排为 `[Dh,T,H]`（每份一次 permute+cont），mask 需展开成
+  F16 `[T,T]`。将按 env 开关实现 A/B，并用 `test_duration`/`test_variance` 对拍；RoPE 侧检查
+  gsv 的 `rms_norm+mul+rope` / `rope+set_rows` 融合模式是否命中（我们的 encoder 是
+  `in_proj → rope(q,k) → attention`，不含 rms_norm，预计不会命中现成融合，需要单独验证）。
+
+### gsv.cpp vocoder 全链路移植（待做）
+- 按 gsv 结构重写：**sub-pixel 上采样**（ConvTranspose1d → 低采样率 direct conv + phase interleave）
+  + 每个 resblock 2 个 `ggml_conv_direct_1d_fused`（输入 leaky/bias/输出 leaky/残差全融合）
+  + conv_pre/post/tanh 链；转换器需把 ups 权重重排为 `[M, Cin, Cout*stride]` 相位主序。
+- 验收：`test_vocoder` 波形对拍 + 20 s mel 的 CPU/Vulkan 计时，目标对齐 DML 273 ms（VK）、
+  CPU 不慢于 DML 同量级。
+
 ## 第 21 轮：gsv.cpp 的 Vulkan HiFiGAN / flash-attn / mix-ln 参考调查
 
 ### gsv.cpp 的 Vulkan vocoder 实现

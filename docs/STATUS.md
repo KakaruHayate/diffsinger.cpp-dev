@@ -314,3 +314,9 @@ test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 瀵�
   预计收益为负，暂不实现。
 - mix-ln/adaLN：参考的 1225_lianyu.onnx 是纯 acoustic 图、无 mix/ada 节点；本 checkpoint use_mix_ln=false，
   需换启用 mix_ln 的模型/ONNX 才能对拍实现。
+### 第 22 轮：mix-ln ONNX 结构确认 / 后续动作
+- 确认 yousa 1225_lianyu.onnx 的 mix-ln 结构：spk_embed 为 mel 级 [1,T_mel,384]，
+  uniform_attention_pooling 得到 phoneme 级；mix_ln_layer=[0,2]，layer_norm1/2 为动态 affine LN
+  （affine 384→768，Split 成 betas/gammas，y = gamma*LN(x)+beta）。
+- 待办：① flash-attn（+RoPE 融合命中检查）A/B 实测；② gsv 式 vocoder 全链路（subpixel+全融合）
+  重写并对标 DML；③ Vulkan GRU shader 扩到 H=384（改造并重建 llama.cpp 后 A/B）。
