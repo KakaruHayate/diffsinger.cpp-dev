@@ -19,6 +19,18 @@ dwconv 单算子 im2col（F16 im2col 精度导致对拍失败）、帧数对齐�
 - vocoder **548 ms**（快档，init ~900 ms）/ 689 ms（严格 f32 档）
 - **e2e = 1247 + 548 ≈ 1795 ms**（≤2.0 s）；cache-dit 档 **886 + 548 ≈ 1434 ms**
 
+### flash-attn / fused RoPE 实测结果（第 23 轮）
+- 按 `ggml_flash_attn_ext` 要求实现：q/k/v 由 `in_proj` 输出重排为 `[Dh,T,H]`（permute+cont），
+  键 mask 用 `cast(F16)+repeat` 展开成 `[T,T]` F16；env `DS_FLASH_ATTN` 开关。
+- 实测：**duration 编码器（T=60, C=384, H=2, Dh=192）通过**（`test_duration` ok）；
+  但 **pitch melody encoder / acoustic fs2 encoder 路径挂起**（进程无输出、不退出），
+  已全部回退（env 代码删除），默认路径不受影响。
+- 推测：本 fork 的 Vulkan/CPU flash-attn 对 `H=2`、`Dh=192`、F32 qkv + F16 mask 的 shmem/特化
+  支持不完整（`ggml_vk_flash_attn_scalar_shmem_support` 只在特定 hsk/hsv 组合下成立），需要逐项排查
+  head dim / mask 类型 / 后端选择后才能重启。
+- RoPE：我们的 encoder 是 `in_proj → rope(q,k) → attention`，不含 rms_norm，不匹配 gsv 的
+  `rms_norm+mul+rope` / `rope+set_rows` 融合模式；纯 rope 已是 `ggml_rope_ext` 单 op，无额外可融空间。
+
 ## 第 23 轮：vocoder 全链路 gsv.cpp 化（subpixel + 全融合 direct conv）
 
 按 gsv.cpp 的结构重写了 `src/models/vocoder.cpp`：
