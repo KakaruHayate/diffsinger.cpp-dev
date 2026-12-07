@@ -1,6 +1,7 @@
 #include "models/variance.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 #include "models/graph_common.h"
@@ -37,6 +38,8 @@ bool VarianceStage::load(const std::string& model_dir, Backend* backend, const C
 }
 
 bool VarianceStage::run(const VarianceInputs& in, VarianceOutputs* out, std::string* err) {
+    const bool timing = getenv("DS_TIMING") != nullptr;
+    auto t0 = std::chrono::steady_clock::now();
     const int C  = cfg_.hidden_size;
     const int T  = (int)in.pitch.size();
     const int Tph = (int)in.tokens.size();
@@ -127,6 +130,7 @@ bool VarianceStage::run(const VarianceInputs& in, VarianceOutputs* out, std::str
         ggml_free(ctx);
     }
 
+    auto t1 = std::chrono::steady_clock::now();
     // -------- rectified-flow sampling (no inpaint; retake masks only the conditioning) --------
     const int steps = std::max(1, cfg_.variance_steps);
     const float dt = 1.0f / (float)steps;
@@ -157,6 +161,12 @@ bool VarianceStage::run(const VarianceInputs& in, VarianceOutputs* out, std::str
             if (!in.retake[(size_t)f * T + t]) val = in.values[(size_t)f * T + t];
             out->pred[(size_t)f * T + t] = val;
         }
+    }
+    if (timing) {
+        auto t2 = std::chrono::steady_clock::now();
+        std::printf("[variance timing] preprocess %.1f ms, reflow %.1f ms\n",
+                    std::chrono::duration<double, std::milli>(t1 - t0).count(),
+                    std::chrono::duration<double, std::milli>(t2 - t1).count());
     }
     out->var_cond = std::move(var_cond);
     out->n_frames = T;

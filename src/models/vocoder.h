@@ -41,6 +41,7 @@ private:
     Config       cfg_;
     VocoderConfig vcfg_;
     std::unique_ptr<ModuleFile> mod_;
+    bool fast_im2col_ = false;   // Vulkan: stock F16 im2col is faster and accurate enough
 };
 
 } // namespace ds

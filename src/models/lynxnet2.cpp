@@ -1,4 +1,4 @@
-﻿#include "models/lynxnet2.h"
+#include "models/lynxnet2.h"
 
 #include <cmath>
 #include <cstdio>
@@ -33,7 +33,12 @@ ggml_tensor* linear(ggml_context* ctx, ModuleFile* mod, const std::string& w,
                     const std::string& b, ggml_tensor* x, std::string* err) {
     ggml_tensor* W = req(mod, w, err);
     if (!W) return nullptr;
-    ggml_tensor* y = ggml_mul_mat(ctx, W, x);
+    // DS_VK_F16_ACT: cast activations to f16 when the weight is f16, so Vulkan can use the
+    // coopmat/tensor-core path (f32 accumulate). Keeps everything else in f32.
+    static const bool f16_act = getenv("DS_VK_F16_ACT") != nullptr;
+    ggml_tensor* xm = x;
+    if (f16_act && W->type == GGML_TYPE_F16) xm = ggml_cast(ctx, x, GGML_TYPE_F16);
+    ggml_tensor* y = ggml_mul_mat(ctx, W, xm);
     maybe_f32(y);
     if (!b.empty()) {
         ggml_tensor* B = req(mod, b, err);
@@ -172,7 +177,10 @@ bool LynxNet2::build(int T, std::string* err) {
         ggml_tensor* cp;
         if (cfg_.conditioner_cache) {
             ggml_tensor* W2 = ggml_reshape_2d(ctx, W, cfg_.hidden, C);
-            cp = ggml_mul_mat(ctx, W2, t_cond_);
+            ggml_tensor* cond_m = t_cond_;
+            if (getenv("DS_VK_F16_ACT") && W->type == GGML_TYPE_F16)
+                cond_m = ggml_cast(ctx, t_cond_, GGML_TYPE_F16);
+            cp = ggml_mul_mat(ctx, W2, cond_m);
             maybe_f32(cp);
         } else {
             cp = ggml_mul_mat(ctx, W, t_cond_);
@@ -290,4 +298,5 @@ bool LynxNet2::run(const std::vector<float>& spec, const std::vector<float>& con
 }
 
 } // namespace ds
+
 

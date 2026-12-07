@@ -44,6 +44,13 @@ public:
                 std::vector<float>* wav, std::string* err);
 
 private:
+    bool ensure_duration(std::string* err);
+    bool ensure_vling(std::string* err);
+    bool ensure_pitch(std::string* err);
+    bool ensure_variance(std::string* err);
+    bool ensure_acoustic(std::string* err);
+    bool ensure_vocoder(std::string* err);
+
     std::string backend_kind_;
     int         n_threads_ = 16;
     std::string model_dir_;
@@ -61,6 +68,12 @@ private:
     bool          has_variance_ = false;
     VocoderStage  vocoder_;
     bool          has_vocoder_ = false;
+    bool          duration_loaded_ = false;
+    bool          vling_loaded_ = false;
+    bool          pitch_loaded_ = false;
+    bool          variance_loaded_ = false;
+    bool          acoustic_loaded_ = false;
+    bool          vocoder_loaded_ = false;
 };
 
 } // namespace ds

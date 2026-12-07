@@ -12,6 +12,7 @@ namespace ds {
 namespace {
 
 constexpr float LRELU_SLOPE = 0.1f;
+bool g_fast_conv = false;   // set per run(): Vulkan defaults to the fast F16 im2col path
 
 // ggml convolution data convention for this stage: x is [T, C] (ne0 = time).
 ggml_tensor* conv1d(GraphCtx& c, const std::string& name, ggml_tensor* x, int pad,
@@ -28,7 +29,10 @@ ggml_tensor* conv1d(GraphCtx& c, const std::string& name, ggml_tensor* x, int pa
     // F32 im2col keeps the vocoder on the f32 red line (ggml_conv_1d would use an F16
     // im2col buffer even for F32 kernels). DS_VOCODER_IM2COL=f16 switches to the stock
     // (faster, ~1e-3 error) conv path for fast-preview benchmarks.
-    static const bool fast_conv = getenv("DS_VOCODER_IM2COL") != nullptr;
+    static const char* im2col_mode = getenv("DS_VOCODER_IM2COL");
+    // f16 im2col is ~6e-5 off the strict f32 path but much faster on Vulkan; DS_VOCODER_IM2COL=f32
+    // forces the red-line reference path on any backend.
+    const bool fast_conv = im2col_mode ? (std::strcmp(im2col_mode, "f32") != 0) : g_fast_conv;
     ggml_tensor* y;
     if (fast_conv) {
         y = ggml_conv_1d(c.ctx, W, x, 1, pad, dil);
@@ -105,6 +109,9 @@ bool VocoderStage::load(const std::string& model_dir, Backend* backend, const Co
                         std::string* err) {
     backend_ = backend;
     cfg_ = cfg;
+    std::string bname = backend->name();
+    for (auto& ch : bname) ch = (char)std::tolower((unsigned char)ch);
+    fast_im2col_ = bname.find("vulkan") != std::string::npos;
     mod_ = ModuleFile::load(model_dir + "/vocoder.gguf", backend->handle(), backend->buft(), err);
     if (!mod_) return false;
     std::ifstream f(model_dir + "/vocoder_config.json");
@@ -154,6 +161,7 @@ bool VocoderStage::load(const std::string& model_dir, Backend* backend, const Co
 }
 
 bool VocoderStage::run(const VocoderInputs& in, std::vector<float>* wav, std::string* err) {
+    g_fast_conv = fast_im2col_;
     const int T = in.n_frames;
     const int M = vcfg_.num_mels;
     if (T <= 0 || (int)in.mel.size() != T * M || (int)in.f0.size() != T) {

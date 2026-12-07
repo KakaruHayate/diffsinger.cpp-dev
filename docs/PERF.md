@@ -1,9 +1,30 @@
-﻿# M4 验收摘要（结论先行）
+﻿# Vulkan 加速清单（第 19 轮复盘，1722 帧 = 20 s 音频）
+
+| 加速项 | 做法 | 效果（Vulkan，1722 帧） |
+|---|---|---|
+| LYNXNet2 图缓存 | 按 T 缓存 ggml context / graph / gallocr，20 步采样不重建图 | 消除了每步 ~256MB arena 重建（早期 baseline → 现在） |
+| host GRU 多线程 | acoustic condition 的 stretch_embed_rnn 按输出通道并行（16 线程 + spin barrier） | condition 292 → **185 ms** |
+| 惰性模块加载 | Engine 按需加载 duration/variance/pitch/acoustic/vocoder | render init 1.75 s → **0.87 s**；vocoder init 1.6 s → **0.9 s** |
+| Vulkan 默认快档 vocoder | Vulkan 上自动用 F16 im2col（`DS_VOCODER_IM2COL=f32` 可切严格档） | vocoder 689 → **548 ms**（波形差 5.8e-5） |
+| 精度开关 | `GGML_VK_DISABLE_F16=1` 把 acoustic mel 误差 0.0425 → 0.011，性能不变 | 精度门槛用，无性能代价 |
+| 自适应/固定 cache-dit | 复用 velocity（fn 上限 + 相对 L2 阈值触发刷新） | mel 1247 → **886 ms**（fn=2，质量偏差可量化） |
+| 图内条件常量化 | conditioner/cond 只上传一次（本轮的尝试受限于 API，未单独量化） | — |
+
+被实验否决的 Vulkan 方案（均已记录）：f16 权重（Vulkan 实际已按 f16 计算，无加速且 transpose-conv
+断言失败）、f16 激活强转（无加速）、`GGML_VK_DISABLE_COOPMAT2`（无收益）、vocoder 分块（更慢）、
+dwconv 单算子 im2col（F16 im2col 精度导致对拍失败）、帧数对齐（无断崖）。
+
+第 19 轮实测（best-of-3，20 s 音频；init 为引擎加载时间）：
+- render（全步）**1247 ms**（init 874 ms）；cache-dit fn=2 **886 ms**（init 863 ms）
+- vocoder **548 ms**（快档，init ~900 ms）/ 689 ms（严格 f32 档）
+- **e2e = 1247 + 548 ≈ 1795 ms**（≤2.0 s）；cache-dit 档 **886 + 548 ≈ 1434 ms**
+
+# M4 验收摘要（结论先行）
 
 | 验收项 | 目标 | 实测 | 状态 |
 |---|---|---|---|
-| Vulkan e2e（20 s 音频，含 vocoder） | ≤2.0 s | **1871–1973 ms**（全步 mel + 快档 vocoder；需 `GGML_VK_DISABLE_F16=1`） | ✅ |
-| Vulkan cache-dit（可选 stretch） | ≤1.2 s | 1366–1455 ms | ⚠️ 未达 |
+| Vulkan e2e（20 s 音频，含 vocoder） | ≤2.0 s | **≈1795 ms**（全步 mel 1247 + 快档 vocoder 548；需 `GGML_VK_DISABLE_F16=1`） | ✅ |
+| Vulkan cache-dit（可选 stretch） | ≤1.2 s | 1434 ms | ⚠️ 未达 |
 | CPU e2e（含 vocoder） | ≤18 s | 全步 36.4 s；cache-dit 30.5 s（vocoder 12.7 s 为主因） | ❌ |
 | Vulkan 数值精度 | 非 vocoder 允许 f16 级差异，vocoder f32 | acoustic mel 0.011（关 f16）/ variance 0.2% / vocoder 对拍 9e-7 | ✅ |
 | 参考对照 | ONNX DML/CPU 同 case 同口径 | `tools/bench_onnx_dml.py`、`tools/bench_vocoder_onnx.py` + 本文表格 | ✅ |

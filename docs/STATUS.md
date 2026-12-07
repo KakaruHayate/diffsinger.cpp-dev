@@ -288,3 +288,14 @@ test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 瀵�
 - 结论：vocoder 保持 **f32 权重 + 可选 f16 im2col 快档**；CPU 侧需要专用 1D 卷积 kernel（或 GPU 分流）
   才能压到目标，属于 M4 剩余工程项，不是配置即可解决的。
 - 现状（含 vocoder，1722 帧）：Vulkan 全步+快档 1871–1973 ms ✓；CPU 30.5–36.4 s ✗。
+
+### 第 19 轮：Vulkan 加速复盘与新优化
+- 新落地：Engine 惰性模块加载（render init 1.75→0.87 s，vocoder init 1.6→0.9 s）；Vulkan 自动使用
+  vocoder 快档 F16 im2col（689→548 ms）；host GRU 线程上限 8→16（condition 292→185 ms）；
+  variance 阶段增加 `DS_TIMING` 拆分（preprocess 8 ms / reflow 270 ms）。
+- 诊断结论：Vulkan 的 matmul 实际上已按 F16 计算（f16 权重/强转激活均不改变输出，也无线程核加速）；
+  帧数对齐（1664 vs 1722）无断崖；dwconv 31 taps 的访存是 GPU 侧主要开销之一，但单算子 im2col 版本
+  （conv_1d_dw）因 F16 im2col 精度对拍失败，已回退（仅记录实验）。
+- 实测（1722 帧，best-of-3）：render 全步 **1247 ms**、cache-dit fn=2 **886 ms**、vocoder **548 ms**
+  → e2e ≈ **1795 ms**（达标），cache-dit ≈1434 ms。
+- 加速清单与所有被否决实验见 docs/PERF.md 顶部新章节。

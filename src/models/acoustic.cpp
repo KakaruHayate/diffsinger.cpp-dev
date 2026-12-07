@@ -103,7 +103,7 @@ std::vector<float> host_gru(const std::vector<float>& wih, const std::vector<flo
 
     int nthreads = (int)std::thread::hardware_concurrency();
     if (nthreads <= 0) nthreads = 4;
-    nthreads = std::max(1, std::min(nthreads, 8));
+    nthreads = std::max(1, std::min(nthreads, 32));
     nthreads = std::min(nthreads, C);
     if (nthreads <= 1) {
         for (int t = 0; t < T; t++) {

@@ -46,68 +46,82 @@ bool Engine::create(const std::string& model_dir, const ds_options& opts, std::s
     backend_ = Backend::create(backend_kind_, n_threads_, err);
     if (!backend_) return false;
 
-    {
-        FILE* f = std::fopen((model_dir + "/linguistic.dur.gguf").c_str(), "rb");
-        if (f) {
-            std::fclose(f);
-            if (!duration_.load(model_dir, backend_.get(), cfg_, err)) return false;
-            has_duration_ = true;
-        }
-    }
-    {
-        FILE* f = std::fopen((model_dir + "/acoustic.gguf").c_str(), "rb");
-        if (f) {
-            std::fclose(f);
-            if (!acoustic_.load(model_dir, backend_.get(), cfg_, err)) return false;
-            has_acoustic_ = true;
-        }
-    }
-    {
-        FILE* f = std::fopen((model_dir + "/linguistic.var.gguf").c_str(), "rb");
-        if (f) {
-            std::fclose(f);
-            if (!vling_.load(model_dir, backend_.get(), cfg_, err)) return false;
-            has_vling_ = true;
-        }
-    }
-    {
-        FILE* f = std::fopen((model_dir + "/pitch.gguf").c_str(), "rb");
-        if (f) {
-            std::fclose(f);
-            if (!has_vling_) { if (err) *err = "pitch.gguf requires linguistic.var.gguf"; return false; }
-            if (!pitch_.load(model_dir, backend_.get(), cfg_, err)) return false;
-            has_pitch_ = true;
-        }
-    }
-    {
-        FILE* f = std::fopen((model_dir + "/variance.gguf").c_str(), "rb");
-        if (f) {
-            std::fclose(f);
-            if (!has_vling_) { if (err) *err = "variance.gguf requires linguistic.var.gguf"; return false; }
-            if (!variance_.load(model_dir, backend_.get(), cfg_, err)) return false;
-            has_variance_ = true;
-        }
-    }
-    {
-        FILE* f = std::fopen((model_dir + "/vocoder.gguf").c_str(), "rb");
-        if (f) {
-            std::fclose(f);
-            if (!vocoder_.load(model_dir, backend_.get(), cfg_, err)) return false;
-            has_vocoder_ = true;
-        }
-    }
+    // Modules are loaded lazily on first use: a render does not need the pitch model (or the
+    // vocoder when only mel is requested), and the vocoder command should not pay for the
+    // acoustic/variance weights. Presence is decided once from the model directory.
     model_dir_ = model_dir;
+    auto has = [&](const char* f) {
+        FILE* fp = std::fopen((model_dir + "/" + f).c_str(), "rb");
+        if (fp) { std::fclose(fp); return true; }
+        return false;
+    };
+    has_duration_ = has("linguistic.dur.gguf");
+    has_vling_    = has("linguistic.var.gguf");
+    has_pitch_    = has("pitch.gguf");
+    has_variance_ = has("variance.gguf");
+    has_acoustic_ = has("acoustic.gguf");
+    has_vocoder_  = has("vocoder.gguf");
+    return true;
+}
+
+bool Engine::ensure_duration(std::string* err) {
+    if (duration_loaded_) return true;
+    if (!has_duration_) { if (err) *err = "duration module not loaded"; return false; }
+    if (!duration_.load(model_dir_, backend_.get(), cfg_, err)) return false;
+    duration_loaded_ = true;
+    return true;
+}
+
+bool Engine::ensure_vling(std::string* err) {
+    if (vling_loaded_) return true;
+    if (!has_vling_) { if (err) *err = "variance linguistic module not loaded"; return false; }
+    if (!vling_.load(model_dir_, backend_.get(), cfg_, err)) return false;
+    vling_loaded_ = true;
+    return true;
+}
+
+bool Engine::ensure_pitch(std::string* err) {
+    if (pitch_loaded_) return true;
+    if (!has_pitch_) { if (err) *err = "pitch module not loaded"; return false; }
+    if (!ensure_vling(err)) return false;
+    if (!pitch_.load(model_dir_, backend_.get(), cfg_, err)) return false;
+    pitch_loaded_ = true;
+    return true;
+}
+
+bool Engine::ensure_variance(std::string* err) {
+    if (variance_loaded_) return true;
+    if (!has_variance_) { if (err) *err = "variance module not loaded"; return false; }
+    if (!ensure_vling(err)) return false;
+    if (!variance_.load(model_dir_, backend_.get(), cfg_, err)) return false;
+    variance_loaded_ = true;
+    return true;
+}
+
+bool Engine::ensure_acoustic(std::string* err) {
+    if (acoustic_loaded_) return true;
+    if (!has_acoustic_) { if (err) *err = "acoustic module not loaded"; return false; }
+    if (!acoustic_.load(model_dir_, backend_.get(), cfg_, err)) return false;
+    acoustic_loaded_ = true;
+    return true;
+}
+
+bool Engine::ensure_vocoder(std::string* err) {
+    if (vocoder_loaded_) return true;
+    if (!has_vocoder_) { if (err) *err = "vocoder module not loaded"; return false; }
+    if (!vocoder_.load(model_dir_, backend_.get(), cfg_, err)) return false;
+    vocoder_loaded_ = true;
     return true;
 }
 
 bool Engine::run_duration(const DurationInputs& in, DurationOutputs* out, std::string* err) {
-    if (!has_duration_) { if (err) *err = "duration module not loaded"; return false; }
+    if (!ensure_duration(err)) return false;
     return duration_.run(in, out, err);
 }
 
 bool Engine::run_acoustic(const AcousticInputs& in, float depth, int steps, const float* noise,
                           uint32_t seed, std::vector<float>* mel, int* n_frames, std::string* err) {
-    if (!has_acoustic_) { if (err) *err = "acoustic module not loaded"; return false; }
+    if (!ensure_acoustic(err)) return false;
     if (depth <= 0.0f) depth = std::min(1.0f - cfg_.t_start, 0.6f);
     if (steps <= 0) steps = cfg_.acoustic_steps;
     const bool timing = getenv("DS_TIMING") != nullptr;
@@ -158,7 +172,7 @@ bool Engine::run_acoustic(const AcousticInputs& in, float depth, int steps, cons
 
 bool Engine::run_pitch(const PitchInputs& in, const float* noise, uint32_t seed,
                        PitchOutputs* out, std::string* err) {
-    if (!has_pitch_) { if (err) *err = "pitch module not loaded"; return false; }
+    if (!ensure_pitch(err)) return false;
     const int T = (int)in.pitch.size();
     const int Tph = (int)in.tokens.size();
     std::vector<float> enc;
@@ -178,7 +192,7 @@ bool Engine::run_pitch(const PitchInputs& in, const float* noise, uint32_t seed,
 
 bool Engine::run_variance(const VarianceInputs& in, const float* noise, uint32_t seed,
                           VarianceOutputs* out, std::string* err) {
-    if (!has_variance_) { if (err) *err = "variance module not loaded"; return false; }
+    if (!ensure_variance(err)) return false;
     const int F = (int)cfg_.variance_prediction_list.size();
     if ((int)in.values.size() != F * (int)in.pitch.size() ||
         (int)in.retake.size() != in.values.size()) {
@@ -202,9 +216,9 @@ bool Engine::run_variance(const VarianceInputs& in, const float* noise, uint32_t
 
 bool Engine::render_mel(const RenderInputs& in, std::vector<float>* mel, int* n_frames,
                         int* n_mel_bins, std::string* err) {
-    if (!has_duration_) { if (err) *err = "render requires duration module"; return false; }
-    if (!has_variance_) { if (err) *err = "render requires variance module"; return false; }
-    if (!has_acoustic_) { if (err) *err = "render requires acoustic module"; return false; }
+    if (!ensure_duration(err)) return false;
+    if (!ensure_variance(err)) return false;
+    if (!ensure_acoustic(err)) return false;
     const bool timing = getenv("DS_TIMING") != nullptr;
     auto now = []() { return std::chrono::steady_clock::now(); };
 
@@ -311,7 +325,7 @@ bool Engine::render_mel(const RenderInputs& in, std::vector<float>* mel, int* n_
 
 bool Engine::vocode(const std::vector<float>& mel, const std::vector<float>& f0, int n_frames,
                     std::vector<float>* wav, std::string* err) {
-    if (!has_vocoder_) { if (err) *err = "vocoder module not loaded"; return false; }
+    if (!ensure_vocoder(err)) return false;
     if ((int)mel.size() != n_frames * cfg_.mel_bins) { if (err) *err = "mel size mismatch"; return false; }
     if ((int)f0.size() != n_frames) { if (err) *err = "f0 size mismatch"; return false; }
     // Chunking is opt-in only: it is faster neither on CPU nor on Vulkan and the boundary
