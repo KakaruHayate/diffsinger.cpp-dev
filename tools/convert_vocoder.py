@@ -23,7 +23,7 @@ VOC_DIR = os.path.join(WEIGHTS, 'checkpoints', 'pc_nsf_hifigan_44.1k_hop512_128b
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', default='models/vocoder')
-    ap.add_argument('--dtype', default='f16w', choices=['f32', 'f16w'])
+    ap.add_argument('--dtype', default='f32', choices=['f32', 'f16w'])
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     sys.path.insert(0, WEIGHTS)
@@ -50,19 +50,41 @@ def main():
 
     sd = gen.state_dict()
     n_conv = 0
+
+    def upsub(wt, st):
+        """ConvTranspose1d [Cin,Cout,K] -> sub-pixel conv kernel [M,Cin,Cout*st].
+
+        out[t*st+r] = sum_m W[m] * x[t+m-1] with W[m][:, r*Cout:(r+1)*Cout] = wt[:,:,kk],
+        kk = (1-m)*st + r + (K-st)//2 (gsv.cpp export_vocoder_gguf.py recipe, M = 3).
+        """
+        cin, cout, k = wt.shape
+        M = 3
+        pad = (k - st) // 2
+        out = np.zeros((M, cin, cout * st), dtype=np.float32)
+        for m in range(M):
+            for r in range(st):
+                kk = (1 - m) * st + r + pad
+                if 0 <= kk < k:
+                    out[m, :, r * cout:(r + 1) * cout] = wt[:, :, kk]
+        return out
+
+    ups_strides = cfg['upsample_rates']
     for name, t in sd.items():
-        a = t.detach().cpu().numpy()
         short = name[len('generator.') :] if name.startswith('generator.') else name
-        if short.endswith('.weight'):
-            base = short[:-len('.weight')]
-            # GGUF stores dims reversed, so the ggml tensor becomes
-            #   Conv1d          torch [Cout,Cin,K] -> ne=[K,Cin,Cout]
-            #   ConvTranspose1d torch [Cin,Cout,K] -> ne=[K,Cout,Cin]
-            pass
-            store(short, a)
+        a = t.detach().cpu().numpy()
+        if short.startswith('ups.') and short.endswith('.weight'):
+            i = int(short.split('.')[1])
+            packed = upsub(a.astype(np.float32), ups_strides[i])
+            # ggml ne is reversed: emit (Cout*st, Cin, M) so ggml sees [M, Cin, Cout*st]
+            store('upsub.' + str(i) + '.weight', np.ascontiguousarray(packed.transpose(2, 1, 0)))
             n_conv += 1
+        elif short.startswith('ups.') and short.endswith('.bias'):
+            i = int(short.split('.')[1])
+            store('upsub.' + str(i) + '.bias', np.tile(a.astype(np.float32), ups_strides[i]))
         else:
             store(short, a)
+            if short.endswith('.weight'):
+                n_conv += 1
     gw.write_header_to_file()
     gw.write_kv_data_to_file()
     gw.write_tensors_to_file()

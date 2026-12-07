@@ -19,6 +19,32 @@ dwconv 单算子 im2col（F16 im2col 精度导致对拍失败）、帧数对齐�
 - vocoder **548 ms**（快档，init ~900 ms）/ 689 ms（严格 f32 档）
 - **e2e = 1247 + 548 ≈ 1795 ms**（≤2.0 s）；cache-dit 档 **886 + 548 ≈ 1434 ms**
 
+## 第 23 轮：vocoder 全链路 gsv.cpp 化（subpixel + 全融合 direct conv）
+
+按 gsv.cpp 的结构重写了 `src/models/vocoder.cpp`：
+1. **sub-pixel 上采样**：ConvTranspose1d 权重在转换器里重排为相位主序 `[M=3, Cin, Cout*stride]`，
+   图里用一次 `ggml_conv_direct_1d_fused`（pad=M/2）+ reshape/permute/cont 得到上采样结果，
+   bias 按 stride 平铺；上采样卷积同时融合输入 leaky/scale（上一级 resblock 的 /3 与 leaky(0.1)）。
+2. **resblock 全融合**：每个 `(convs1.k, convs2.k)` 只发 2 个 op：
+   conv1 = `conv_direct_1d_fused`（输入 leaky 打包进 kernel + bias + 输出 leaky），
+   conv2 = `conv_direct_1d_fused`（bias + 残差 add 融合）。
+3. **conv_pre/conv_post**：`conv_pre` 融合输出 leaky(0.1)；`conv_post` 融合输入 leaky(0.01)、
+   `/num_kernels` scale、bias 与 **tanh epilogue**（leaky_slope<0）。
+4. `DS_VOCODER_IM2COL` 兼容路径已不需要；vocoder 权重固定 f32（红线段）。
+
+验证与性能（1722 帧 = 20 s mel）：
+- 对拍 torch 参考波形：**max 9.54e-07 / mean 1.6e-07**（`test_vocoder` PASS）。
+- CPU 16t：**6.61 s**（原 im2col 12.76 s，**1.93×**）。
+- Vulkan：**340–460 ms**（原 548 ms，**~1.3×**；ONNX DML 273 ms，仍慢 ~1.25–1.7×，
+  原因是 DML 的 ConvTranspose/Conv 走 f16 tensor core，而本 fork 的 `CONV_DIRECT_1D` 只有 f32 shader）。
+- 含 vocoder 的 e2e（Vulkan，受机器波动影响取区间）：mel 1247–1683 ms + vocoder 340–460 ms
+  ≈ **1.6–2.1 s**；cache-dit 档 mel 886–1055 ms → ≈1.2–1.5 s。
+- CPU e2e：全步 23.7 s + 6.6 s ≈ 30.3 s；自适应 cache-dit 13.8 s + 6.6 s ≈ 20.4 s（≤18 s 仍未达）。
+
+后续可继续压 DML 差距的方向：给 `CONV_DIRECT_1D` 增加 f16/f16-accumulate shader（需改 vendor
+ggml-vulkan 并重建），或在 Vulkan 上用 `conv_transpose_1d` 原生 op（省掉 permute+cont，但无融合
+epilogue）；CPU 侧则已从 12.8 s 降到 6.6 s，剩余为 direct-conv 内核效率。
+
 ## 第 22 轮：mix-ln ONNX 结构确认（yousa 1225_lianyu.onnx）
 
 之前按节点名搜索漏掉了它——图里 mix-ln 是**手动展开的**（没有 ONNX `LayerNormalization` 节点）。

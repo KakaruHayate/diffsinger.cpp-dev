@@ -320,3 +320,10 @@ test_acoustic --model models/acoustic_ref --case testdata/acoustic0   # M2 瀵�
   （affine 384→768，Split 成 betas/gammas，y = gamma*LN(x)+beta）。
 - 待办：① flash-attn（+RoPE 融合命中检查）A/B 实测；② gsv 式 vocoder 全链路（subpixel+全融合）
   重写并对标 DML；③ Vulkan GRU shader 扩到 H=384（改造并重建 llama.cpp 后 A/B）。
+### 第 23 轮：vocoder 全链路 gsv 化（subpixel + 全融合 direct conv）
+- 转换器新增 sub-pixel 上采样权重打包（相位主序 [3, Cin, Cout*stride] + 平铺 bias）；
+- vocoder 图重写：conv_pre（融合 leaky）、每级 upsub（融合输入 leaky/scale）、resblock 每对 conv 仅 2 op
+  （输入/输出 leaky、bias、残差全融合）、conv_post（融合 leaky/scale/tanh epilogue）；
+- 对拍 max 9.5e-07 PASS；CPU16 12.76 s → **6.61 s**；Vulkan 548 → **340–460 ms**（DML 273 ms，差距来自
+  DML f16 tensor core vs 本 fork CONV_DIRECT_1D 仅 f32 shader）；含 vocoder e2e：VK ≈1.6–2.1 s、cache-dit ≈1.2–1.5 s。
+- 后续：CONV_DIRECT_1D f16 shader（需重建 vendor）、flash-attn 实测、Vulkan GRU H=384。
